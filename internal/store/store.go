@@ -129,6 +129,44 @@ func (s *Store) RecoverCommit(repo, branch, id string) (planned, expected string
 	return planned, expected, err == nil, err
 }
 
+// RecordPlannedCommit persists the object identity before updating the ref.
+func (s *Store) RecordPlannedCommit(id int64, sha string) error {
+	_, err := s.DB.Exec(`UPDATE operations SET planned=?,updated_at=CURRENT_TIMESTAMP WHERE id=?`, sha, id)
+	return err
+}
+
+// CompleteCommit records the commit and journal completion atomically.
+func (s *Store) CompleteCommit(op int64, repo, branch, id, sha, tree, parent, fingerprint string) error {
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec(`INSERT INTO commits(repo,branch,id,sha,tree,parent,fingerprint) VALUES(?,?,?,?,?,?,?)`, repo, branch, id, sha, tree, parent, fingerprint); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(`UPDATE operations SET phase='done',error='',updated_at=CURRENT_TIMESTAMP WHERE id=?`, op); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// CompletePR records the PR identity and journal completion atomically.
+func (s *Store) CompletePR(op int64, repo, branch, repoID, prID string, number int, head, base, state string) error {
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec(`INSERT INTO pull_requests(repo,branch,repo_id,pr_id,number,head,base,state) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(repo,branch) DO UPDATE SET repo_id=excluded.repo_id,pr_id=excluded.pr_id,number=excluded.number,head=excluded.head,base=excluded.base,state=excluded.state`, repo, branch, repoID, prID, number, head, base, state); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(`UPDATE operations SET phase='done',error='',updated_at=CURRENT_TIMESTAMP WHERE id=?`, op); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 func (s *Store) CompleteCommitRecovery(repo, branch, id string) error {
 	_, err := s.DB.Exec(`UPDATE operations SET phase='done',error='',updated_at=CURRENT_TIMESTAMP WHERE id=(SELECT id FROM operations WHERE repo=? AND branch=? AND kind='commit' AND target=? ORDER BY id DESC LIMIT 1)`, repo, branch, id)
 	return err

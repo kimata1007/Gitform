@@ -31,6 +31,35 @@ type Decision struct {
 // Decide is a pure comparison of the declaration and observed Git/GitHub state.
 func Decide(plan domain.Plan, observed Observation) Decision {
 	d := Decision{}
+	var match *domain.PullRequestRecord
+	for i := range observed.PullRequests {
+		pr := observed.PullRequests[i]
+		if pr.Head != plan.Branch {
+			continue
+		}
+		if plan.PullRequest != nil && pr.Base != domain.Branch(plan.PullRequest.Base) {
+			continue
+		}
+		if match != nil {
+			return Decision{Blocked: "multiple pull requests match the declared head and base"}
+		}
+		copy := pr
+		match = &copy
+	}
+	if observed.PullRequestOutcomeUnknown && plan.PullRequest != nil {
+		return Decision{Blocked: "pull request creation outcome is unknown"}
+	}
+	if match != nil {
+		if match.State == "merged" {
+			return Decision{Blocked: "merged pull requests are terminal"}
+		}
+		if match.State == "closed" && plan.PullRequest != nil && plan.PullRequest.State == domain.PRClosed {
+			return d
+		}
+		if match.State == "closed" && !observed.AllowReopen {
+			return Decision{Blocked: "pull request was closed externally; change the declaration from closed to open or draft to explicitly reopen it"}
+		}
+	}
 	previous := domain.CommitSHA("")
 	gap := false
 	for i := range plan.Commits {
@@ -78,28 +107,11 @@ func Decide(plan domain.Plan, observed Observation) Decision {
 		d.Blocked = "pull request requires an explicitly ready push"
 		return d
 	}
-	if observed.PullRequestOutcomeUnknown {
-		return Decision{Blocked: "pull request creation outcome is unknown"}
-	}
-	var match *domain.PullRequestRecord
-	for i := range observed.PullRequests {
-		pr := observed.PullRequests[i]
-		if pr.Head == plan.Branch && pr.Base == domain.Branch(plan.PullRequest.Base) {
-			if match != nil {
-				return Decision{Blocked: "multiple pull requests match the declared head and base"}
-			}
-			copy := pr
-			match = &copy
-		}
-	}
 	if match == nil && plan.PullRequest.State != domain.PRClosed {
 		d.Actions = append(d.Actions, Action{Kind: domain.OperationPullRequestCreate})
 		return d
 	}
 	if match != nil {
-		if match.State == "merged" {
-			return Decision{Blocked: "merged pull requests are terminal"}
-		}
 		if plan.PullRequest.State == domain.PRClosed {
 			if match.State != "closed" {
 				d.Actions = append(d.Actions, Action{Kind: domain.OperationPullRequestClose, PullRequest: match})
@@ -107,9 +119,6 @@ func Decide(plan domain.Plan, observed Observation) Decision {
 			return d
 		}
 		if match.State == "closed" {
-			if !observed.AllowReopen {
-				return Decision{Blocked: "pull request was closed externally; change the declaration from closed to open or draft to explicitly reopen it"}
-			}
 			d.Actions = append(d.Actions, Action{Kind: domain.OperationPullRequestReopen, PullRequest: match})
 			return d
 		}

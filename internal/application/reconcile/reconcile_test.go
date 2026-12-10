@@ -84,3 +84,32 @@ func TestDecideTreatsMergedAsTerminalAndRequiresExplicitReopen(t *testing.T) {
 		t.Fatalf("closed PR reopen action=%+v", got)
 	}
 }
+
+func TestClosedAndMergedPullRequestsBlockCommitAndPushBeforeActions(t *testing.T) {
+	commit := domain.Commit{ID: "next", State: domain.CommitReady, Message: "next", Files: []string{"next.txt"}}
+	plan := domain.Plan{Version: 1, Branch: "feat/x", Commits: []domain.Commit{commit}, Push: &domain.Push{State: domain.PushReady, Remote: "origin"}, PullRequest: &domain.PullRequest{State: domain.PROpen, Title: "title", Base: "main"}}
+	base := Observation{BranchExists: true, BranchHead: "head", RemoteHead: "head", RemoteExists: true, Commits: map[domain.CommitID]domain.ExecutedCommit{}, PullRequests: []domain.PullRequestRecord{{Head: plan.Branch, Base: "main", State: "closed"}}}
+	for _, state := range []string{"closed", "merged"} {
+		t.Run(state, func(t *testing.T) {
+			observed := base
+			observed.PullRequests = []domain.PullRequestRecord{{Head: plan.Branch, Base: "main", State: state}}
+			decision := Decide(plan, observed)
+			if decision.Blocked == "" || len(decision.Actions) != 0 {
+				t.Fatalf("terminal PR allowed branch writes: %+v", decision)
+			}
+		})
+	}
+	plan.PullRequest = nil
+	decision := Decide(plan, base)
+	if decision.Blocked == "" || len(decision.Actions) != 0 {
+		t.Fatalf("removed declaration allowed writes after external close: %+v", decision)
+	}
+}
+
+func TestExplicitReopenAllowsDeclaredCommitBeforeReopening(t *testing.T) {
+	plan := domain.Plan{Version: 1, Branch: "feat/x", Commits: []domain.Commit{{ID: "next", State: domain.CommitReady, Message: "next", Files: []string{"next.txt"}}}, Push: &domain.Push{State: domain.PushReady, Remote: "origin"}, PullRequest: &domain.PullRequest{State: domain.PROpen, Title: "title", Base: "main"}}
+	decision := Decide(plan, Observation{BranchExists: true, BranchHead: "head", RemoteHead: "head", RemoteExists: true, Commits: map[domain.CommitID]domain.ExecutedCommit{}, PullRequests: []domain.PullRequestRecord{{Head: plan.Branch, Base: "main", State: "closed"}}, AllowReopen: true})
+	if len(decision.Actions) != 1 || decision.Actions[0].Kind != domain.OperationCommit {
+		t.Fatalf("explicit reopen flow first action=%+v", decision)
+	}
+}

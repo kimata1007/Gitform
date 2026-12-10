@@ -53,6 +53,8 @@ func Send(ctx context.Context, req Request) (Response, error) {
 		return Response{}, err
 	}
 	defer func() { _ = conn.Close() }()
+	stopCancel := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stopCancel()
 	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
 	if err = json.NewEncoder(conn).Encode(req); err != nil {
 		return Response{}, err

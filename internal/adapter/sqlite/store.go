@@ -15,7 +15,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const currentSchemaVersion = 1
+const currentSchemaVersion = 2
 
 type Store struct{ db *sql.DB }
 
@@ -68,6 +68,8 @@ func (s *Store) migrate(ctx context.Context) error {
 		switch next {
 		case 1:
 			migrationErr = migrateV1(ctx, tx)
+		case 2:
+			migrationErr = migrateV2(ctx, tx)
 		default:
 			migrationErr = fmt.Errorf("no migration for schema version %d", next)
 		}
@@ -85,6 +87,12 @@ func (s *Store) migrate(ctx context.Context) error {
 	}
 	return nil
 }
+
+func migrateV2(ctx context.Context, tx *sql.Tx) error {
+	_, err := tx.ExecContext(ctx, `ALTER TABLE plans ADD COLUMN pr_reopen_intent INTEGER NOT NULL DEFAULT 0`)
+	return err
+}
+
 func migrateV1(ctx context.Context, tx *sql.Tx) error {
 	legacy, err := prepareLegacySchema(ctx, tx)
 	if err != nil {
@@ -204,12 +212,24 @@ func (s *Store) PlanPullRequestState(ctx context.Context, repo string, branch do
 	}
 	return state, err == nil, err
 }
+func (s *Store) PullRequestReopenIntent(ctx context.Context, repo string, branch domain.Branch) (bool, error) {
+	var value int
+	err := s.db.QueryRowContext(ctx, `SELECT pr_reopen_intent FROM plans WHERE repo_path=? AND branch=?`, repo, branch).Scan(&value)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return value != 0, err
+}
 func (s *Store) SavePlan(ctx context.Context, repo string, doc application.PlanDocument) error {
 	prState := ""
 	if doc.Plan.PullRequest != nil {
 		prState = string(doc.Plan.PullRequest.State)
 	}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO plans(repo_path,branch,path,hash,generation,pr_state) VALUES(?,?,?,?,?,?) ON CONFLICT(repo_path,branch) DO UPDATE SET path=excluded.path,hash=excluded.hash,generation=excluded.generation,pr_state=CASE WHEN excluded.pr_state='' THEN plans.pr_state ELSE excluded.pr_state END`, repo, doc.Plan.Branch, doc.Path, doc.Hash, doc.Hash, prState)
+	reopenIntent := 0
+	if doc.ReopenIntent {
+		reopenIntent = 1
+	}
+	_, err := s.db.ExecContext(ctx, `INSERT INTO plans(repo_path,branch,path,hash,generation,pr_state,pr_reopen_intent) VALUES(?,?,?,?,?,?,?) ON CONFLICT(repo_path,branch) DO UPDATE SET path=excluded.path,hash=excluded.hash,generation=excluded.generation,pr_state=CASE WHEN excluded.pr_state='' THEN plans.pr_state ELSE excluded.pr_state END,pr_reopen_intent=excluded.pr_reopen_intent`, repo, doc.Plan.Branch, doc.Path, doc.Hash, doc.Hash, prState, reopenIntent)
 	return err
 }
 func (s *Store) Commit(ctx context.Context, repo string, branch domain.Branch, id domain.CommitID) (domain.ExecutedCommit, bool, error) {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 
 	"github.com/kimata1007/gitform/internal/application"
 	"github.com/kimata1007/gitform/internal/application/apply"
@@ -92,16 +93,28 @@ func (s *Service) ReconcileRepository(ctx context.Context, path string) error {
 			reconcileErrors = append(reconcileErrors, err)
 			continue
 		}
+		reopenIntent, err := s.Store.PullRequestReopenIntent(ctx, repo.RootPath(), doc.Plan.Branch)
+		if err != nil {
+			reconcileErrors = append(reconcileErrors, err)
+			continue
+		}
 		currentPRState := ""
 		if doc.Plan.PullRequest != nil {
 			currentPRState = string(doc.Plan.PullRequest.State)
 		}
-		allowReopen := hadPRState && previousPRState == string(domain.PRClosed) && currentPRState != "" && currentPRState != string(domain.PRClosed)
+		requestedReopen := hadPRState && previousPRState == string(domain.PRClosed) && currentPRState != "" && currentPRState != string(domain.PRClosed)
+		if requestedReopen {
+			reopenIntent = true
+		} else if currentPRState == string(domain.PRClosed) {
+			reopenIntent = false
+		}
+		doc.ReopenIntent = reopenIntent
+		allowReopen := reopenIntent && currentPRState != ""
 		if err = s.Store.SavePlan(ctx, repo.RootPath(), doc); err != nil {
 			reconcileErrors = append(reconcileErrors, err)
 			continue
 		}
-		githubID, monitorErr := s.observeStoredPullRequest(ctx, repo, registeredRepo, doc.Plan)
+		githubID, storedPR, monitorErr := s.observeStoredPullRequest(ctx, repo, registeredRepo, doc.Plan)
 		if monitorErr != nil {
 			reconcileErrors = append(reconcileErrors, monitorErr)
 			continue
@@ -109,23 +122,39 @@ func (s *Service) ReconcileRepository(ctx context.Context, path string) error {
 		if githubID != "" {
 			registeredRepo.GitHubID = githubID
 		}
-		if err = s.reconcilePlan(ctx, repo, registeredRepo, doc, allowReopen); err != nil {
-			reconcileErrors = append(reconcileErrors, fmt.Errorf("%s: %w", doc.Path, err))
+		reconcileErr := s.reconcilePlan(ctx, repo, registeredRepo, doc, allowReopen, storedPR)
+		if reconcileErr != nil {
+			reconcileErrors = append(reconcileErrors, fmt.Errorf("%s: %w", doc.Path, reconcileErr))
+			continue
+		}
+		if reopenIntent && doc.Plan.PullRequest != nil && doc.Plan.PullRequest.State != domain.PRClosed {
+			stored, found, storeErr := s.Store.PullRequest(ctx, repo.RootPath(), doc.Plan.Branch)
+			if storeErr != nil {
+				reconcileErrors = append(reconcileErrors, storeErr)
+				continue
+			}
+			desiredDraft := doc.Plan.PullRequest.State == domain.PRDraft
+			if found && stored.State == "open" && stored.IsDraft == desiredDraft {
+				doc.ReopenIntent = false
+				if err = s.Store.SavePlan(ctx, repo.RootPath(), doc); err != nil {
+					reconcileErrors = append(reconcileErrors, err)
+				}
+			}
 		}
 	}
 	return errors.Join(reconcileErrors...)
 }
 
-func (s *Service) observeStoredPullRequest(ctx context.Context, repo application.GitRepository, registered domain.Repository, plan domain.Plan) (domain.RepositoryID, error) {
+func (s *Service) observeStoredPullRequest(ctx context.Context, repo application.GitRepository, registered domain.Repository, plan domain.Plan) (domain.RepositoryID, *domain.PullRequestRecord, error) {
 	stored, found, err := s.Store.PullRequest(ctx, repo.RootPath(), plan.Branch)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if !found {
-		return registered.GitHubID, nil
+		return registered.GitHubID, nil, nil
 	}
 	if s.GitHub == nil || s.Monitor == nil {
-		return registered.GitHubID, errors.New("stored pull request cannot be monitored without the GitHub adapter")
+		return registered.GitHubID, nil, errors.New("stored pull request cannot be monitored without the GitHub adapter")
 	}
 	repoID := registered.GitHubID
 	if repoID == "" {
@@ -135,24 +164,25 @@ func (s *Service) observeStoredPullRequest(ctx context.Context, repo application
 		}
 		remote, err := repo.RemoteURL(ctx, remoteName)
 		if err != nil {
-			return "", err
+			return "", nil, err
 		}
 		repoID, err = s.GitHub.RepositoryID(ctx, remote)
 		if err != nil {
-			return "", err
+			return "", nil, err
 		}
 		if repoID != stored.RepositoryID {
-			return "", errors.New("stored pull request repository identity does not match configured remote")
+			return "", nil, errors.New("stored pull request repository identity does not match configured remote")
 		}
 		registered.GitHubID = repoID
 		if err = s.Store.RegisterRepository(ctx, registered); err != nil {
-			return "", err
+			return "", nil, err
 		}
 	}
-	if err = s.Monitor.Observe(ctx, repo.RootPath(), repoID, plan.Branch, stored); err != nil {
-		return repoID, err
+	observed, err := s.Monitor.Observe(ctx, repo.RootPath(), repoID, plan.Branch, stored)
+	if err != nil {
+		return repoID, nil, err
 	}
-	return repoID, nil
+	return repoID, &observed, nil
 }
 
 func (s *Service) rejectChangedCompletedCommits(ctx context.Context, repo string, plan domain.Plan) error {
@@ -168,7 +198,7 @@ func (s *Service) rejectChangedCompletedCommits(ctx context.Context, repo string
 	return nil
 }
 
-func (s *Service) reconcilePlan(ctx context.Context, repo application.GitRepository, registered domain.Repository, doc application.PlanDocument, allowReopen bool) error {
+func (s *Service) reconcilePlan(ctx context.Context, repo application.GitRepository, registered domain.Repository, doc application.PlanDocument, allowReopen bool, storedPR *domain.PullRequestRecord) error {
 	p := doc.Plan
 	head, branchExists, err := repo.Ref(ctx, p.Branch)
 	if err != nil {
@@ -213,6 +243,9 @@ func (s *Service) reconcilePlan(ctx context.Context, repo application.GitReposit
 	}
 	observation := Observation{BranchHead: head, BranchExists: branchExists, Commits: commits}
 	observation.AllowReopen = allowReopen
+	if storedPR != nil {
+		observation.PullRequests = []domain.PullRequestRecord{*storedPR}
+	}
 	if p.Push != nil {
 		remoteHead, remoteExists, err := repo.RemoteSHA(ctx, p.Push.Remote, p.Branch)
 		if err != nil {
@@ -256,6 +289,19 @@ func (s *Service) reconcilePlan(ctx context.Context, repo application.GitReposit
 			observation.PullRequestOutcomeUnknown = true
 		} else {
 			observation.PullRequests = prs
+			if storedPR != nil {
+				storedFound := false
+				for i, candidate := range prs {
+					if candidate.ID == storedPR.ID {
+						storedFound = true
+						prs[i] = *storedPR
+						break
+					}
+				}
+				if !storedFound {
+					observation.PullRequests = append(observation.PullRequests, *storedPR)
+				}
+			}
 			matching := 0
 			var matched domain.PullRequestRecord
 			for _, pr := range prs {
@@ -288,6 +334,13 @@ func (s *Service) reconcilePlan(ctx context.Context, repo application.GitReposit
 		return nil
 	}
 	a := decision.Actions[0]
+	target := string(p.Branch)
+	if a.Commit != nil {
+		target = string(a.Commit.ID)
+	} else if a.PullRequest != nil {
+		target = string(a.PullRequest.ID)
+	}
+	slog.Info("applying declared operation", "repository", repo.RootPath(), "branch", p.Branch, "operation", a.Kind, "target", target)
 	switch a.Kind {
 	case domain.OperationCommit:
 		return s.Apply.Commit(ctx, repo, doc, *a.Commit, head, branchExists)
@@ -388,6 +441,27 @@ func (s *Service) recoverOperation(ctx context.Context, repo application.GitRepo
 			if err != nil {
 				return false, err
 			}
+			if kind == domain.OperationPullRequestReopen && current.State == "open" {
+				wantDraft, knownDraftState := desiredReopenDraft(op.Planned, p)
+				if !knownDraftState {
+					return false, fmt.Errorf("PR reopen operation %d has no persisted desired draft state", op.ID)
+				}
+				if current.IsDraft != wantDraft {
+					err = s.GitHub.SetDraft(ctx, repoID, current, wantDraft)
+				}
+				observedPR, getErr := s.GitHub.GetPullRequest(ctx, repoID, current.ID, current.Number)
+				if getErr == nil && observedPR.State == "open" && observedPR.IsDraft == wantDraft {
+					if err = appendPREvent(ctx, s.Store, repo.RootPath(), p.Branch, observedPR); err != nil {
+						return false, err
+					}
+					return true, s.Store.CompletePullRequest(ctx, op.ID, observedPR)
+				}
+				cause := errors.Join(err, getErr)
+				if persistErr := s.Store.FailOperation(ctx, op.ID, domain.OperationUnknown, cause); persistErr != nil {
+					return false, persistErr
+				}
+				return false, cause
+			}
 			if prMatchesDesired(current, p, kind) {
 				if err = appendPREvent(ctx, s.Store, repo.RootPath(), p.Branch, current); err != nil {
 					return false, err
@@ -397,7 +471,11 @@ func (s *Service) recoverOperation(ctx context.Context, repo application.GitRepo
 			if prMatchesExpected(current, op.Expected, kind) {
 				if kind == domain.OperationPullRequestReopen && p.PullRequest != nil {
 					if op.Phase == domain.OperationIntent {
-						if err = s.Store.PlanOperation(ctx, op.ID, "reopen"); err != nil {
+						planned := "open"
+						if p.PullRequest.State == domain.PRDraft {
+							planned = "draft"
+						}
+						if err = s.Store.PlanOperation(ctx, op.ID, planned); err != nil {
 							return false, err
 						}
 					}
@@ -472,6 +550,21 @@ func prMatchesDesired(current domain.PullRequestRecord, p domain.Plan, kind doma
 		return false
 	}
 }
+
+func desiredReopenDraft(planned string, plan domain.Plan) (bool, bool) {
+	switch planned {
+	case "open":
+		return false, true
+	case "draft":
+		return true, true
+	case "reopen": // Recover an operation written by the previous schema version.
+		if plan.PullRequest != nil && plan.PullRequest.State != domain.PRClosed {
+			return plan.PullRequest.State == domain.PRDraft, true
+		}
+	}
+	return false, false
+}
+
 func prMatchesExpected(current domain.PullRequestRecord, expected string, kind domain.OperationKind) bool {
 	if kind == domain.OperationPullRequestClose || kind == domain.OperationPullRequestReopen {
 		return current.State == expected

@@ -181,7 +181,14 @@ func (e *Engine) PullRequestState(ctx context.Context, repoPath string, repoID d
 	if err != nil {
 		return err
 	}
-	if err = e.Store.PlanOperation(ctx, opID, string(kind)); err != nil {
+	plannedState := string(kind)
+	if reopen {
+		plannedState = "open"
+		if p.PullRequest != nil && p.PullRequest.State == domain.PRDraft {
+			plannedState = "draft"
+		}
+	}
+	if err = e.Store.PlanOperation(ctx, opID, plannedState); err != nil {
 		return err
 	}
 	if reopen {

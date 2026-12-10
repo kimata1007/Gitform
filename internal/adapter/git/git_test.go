@@ -98,6 +98,37 @@ func TestCreateCommitSupportsNewBranchFromEmptyRepository(t *testing.T) {
 	}
 }
 
+func TestCreateCommitAddsToExistingManagedBranch(t *testing.T) {
+	ctx := context.Background()
+	root := initGitRepo(t, false)
+	repo, err := Open(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstSnapshot := domain.Snapshot{Files: []domain.SnapshotFile{{Path: "first.txt", Content: []byte("first\n"), Mode: "100644", Exists: true}}}
+	first, err := repo.CreateCommit(ctx, "feature/series", "first", firstSnapshot, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = repo.UpdateRef(ctx, "feature/series", first); err != nil {
+		t.Fatal(err)
+	}
+	secondSnapshot := domain.Snapshot{Files: []domain.SnapshotFile{{Path: "second.txt", Content: []byte("second\n"), Mode: "100644", Exists: true}}}
+	second, err := repo.CreateCommit(ctx, "feature/series", "second", secondSnapshot, first.SHA, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.Parent != first.SHA {
+		t.Fatalf("second parent=%s, want %s", second.Parent, first.SHA)
+	}
+	if err = repo.UpdateRef(ctx, "feature/series", second); err != nil {
+		t.Fatal(err)
+	}
+	if got := gitTestRun(t, root, "show", "feature/series:second.txt"); got != "second" {
+		t.Fatalf("second commit content=%q", got)
+	}
+}
+
 func TestUpdateRefCompareAndSwap(t *testing.T) {
 	ctx := context.Background()
 	root := initGitRepo(t, false)

@@ -3,14 +3,17 @@ package github
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"testing"
 
 	gh "github.com/google/go-github/v93/github"
+	"github.com/kimata1007/gitform/internal/domain"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
@@ -100,6 +103,74 @@ func TestCreatePullRequestUsesDraftAndPersistsIDs(t *testing.T) {
 	}
 	if pr.ID != "PR_node17" || pr.Number != 17 || pr.RepositoryID != "42" {
 		t.Fatalf("record=%+v", pr)
+	}
+}
+
+func TestObservePullRequestReportsReviewsAndEveryCheckAttemptState(t *testing.T) {
+	requests := map[string]int{}
+	httpClient := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		requests[r.URL.Path]++
+		switch r.URL.Path {
+		case "/api/v3/repos/acme/demo":
+			return mockResponse(r, 200, nil, map[string]any{"id": 42, "name": "demo", "owner": map[string]any{"login": "acme"}}), nil
+		case "/api/v3/repos/acme/demo/pulls/17/reviews":
+			return mockResponse(r, 200, nil, []map[string]any{{"id": 7, "user": map[string]any{"login": "reviewer"}, "state": "APPROVED", "commit_id": "headsha", "submitted_at": "2026-12-10T10:00:00Z"}}), nil
+		case "/api/v3/repos/acme/demo/commits/headsha/check-runs":
+			return mockResponse(r, 200, nil, map[string]any{"total_count": 2, "check_runs": []map[string]any{
+				{"id": 100, "name": "build", "status": "in_progress", "html_url": "https://github.test/runs/100"},
+				{"id": 101, "name": "build", "status": "completed", "conclusion": "success", "html_url": "https://github.test/runs/101"},
+			}}), nil
+		default:
+			return nil, &url.Error{Op: "request", URL: r.URL.String(), Err: fmt.Errorf("unexpected request path")}
+		}
+	})}
+	client := New(httpClient)
+	id, err := client.RepositoryID(context.Background(), "https://github.test/acme/demo.git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	events, err := client.ObservePullRequest(context.Background(), id, domain.PullRequestRecord{ID: "PR_node17", Number: 17, Head: "feature", HeadSHA: "headsha"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if requests["/api/v3/repos/acme/demo/pulls/17/reviews"] != 1 || requests["/api/v3/repos/acme/demo/commits/headsha/check-runs"] != 1 {
+		t.Fatalf("request counts=%v", requests)
+	}
+	seenReview, seenRunning, seenSuccess := false, false, false
+	for _, event := range events {
+		switch event.Kind {
+		case domain.EventReview:
+			seenReview = event.CommitSHA == "headsha" && strings.Contains(event.Payload, "APPROVED")
+		case domain.EventCI:
+			var payload map[string]any
+			if err = json.Unmarshal([]byte(event.Payload), &payload); err != nil {
+				t.Fatal(err)
+			}
+			id, _ := payload["check_run_id"].(float64)
+			switch event.CIState {
+			case "in_progress":
+				seenRunning = id == 100
+			case "success":
+				seenSuccess = id == 101
+			}
+		}
+	}
+	if !seenReview || !seenRunning || !seenSuccess {
+		t.Fatalf("missing observed states: review=%t running=%t success=%t events=%+v", seenReview, seenRunning, seenSuccess, events)
+	}
+}
+
+func TestRepositoryIDPreservesTypedRateLimitError(t *testing.T) {
+	client := New(&http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		header := make(http.Header)
+		header.Set("X-RateLimit-Remaining", "0")
+		header.Set("X-RateLimit-Reset", "1796900000")
+		return mockResponse(r, http.StatusForbidden, header, map[string]any{"message": "API rate limit exceeded"}), nil
+	})})
+	_, err := client.RepositoryID(context.Background(), "https://github.test/acme/demo.git")
+	var rateLimit *gh.RateLimitError
+	if !errors.As(err, &rateLimit) {
+		t.Fatalf("RepositoryID() error=%T %v, want *RateLimitError", err, err)
 	}
 }
 func mapPR(number, headRepoID int, owner, head, base, state string) map[string]any {

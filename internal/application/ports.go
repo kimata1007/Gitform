@@ -7,10 +7,11 @@ import (
 )
 
 type PlanDocument struct {
-	Plan  domain.Plan
-	Path  string
-	Bytes []byte
-	Hash  string
+	Plan         domain.Plan
+	Path         string
+	Bytes        []byte
+	Hash         string
+	ReopenIntent bool
 }
 
 type Filesystem interface {
@@ -59,6 +60,7 @@ type StateStore interface {
 	UnregisterRepository(context.Context, string) error
 	PlanHash(context.Context, string, domain.Branch) (string, bool, error)
 	PlanPullRequestState(context.Context, string, domain.Branch) (string, bool, error)
+	PullRequestReopenIntent(context.Context, string, domain.Branch) (bool, error)
 	SavePlan(context.Context, string, PlanDocument) error
 	Commit(context.Context, string, domain.Branch, domain.CommitID) (domain.ExecutedCommit, bool, error)
 	BranchHead(context.Context, string, domain.Branch) (domain.CommitSHA, bool, error)

@@ -40,7 +40,10 @@ type daemon struct {
 }
 
 func Paths() (string, string, error)     { return ipc.Paths() }
-func Send(req Request) (Response, error) { return ipc.Send(context.Background(), req) }
+func Send(req Request) (Response, error) { return SendContext(context.Background(), req) }
+func SendContext(ctx context.Context, req Request) (Response, error) {
+	return ipc.Send(ctx, req)
+}
 
 func Serve() error {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -152,6 +155,9 @@ func (d *daemon) unregister(ctx context.Context, path string) Response {
 	if e != nil {
 		return fail(e)
 	}
+	lock := d.lock(repo.CommonDirPath())
+	lock.Lock()
+	defer lock.Unlock()
 	if e = d.store.UnregisterRepository(ctx, repo.RootPath()); e != nil {
 		return fail(e)
 	}
@@ -318,7 +324,16 @@ func (d *daemon) watch(ctx context.Context) {
 	}
 	known := map[string]bool{}
 	var wg sync.WaitGroup
-	run := func() {
+	type retryState struct {
+		delay time.Duration
+		next  time.Time
+	}
+	var retryMu sync.Mutex
+	retries := make(map[string]retryState)
+	run := func(force bool) {
+		if ctx.Err() != nil {
+			return
+		}
 		repos, e := d.store.Repositories(ctx)
 		if e != nil {
 			slog.Error("list repositories", "error", e)
@@ -327,6 +342,17 @@ func (d *daemon) watch(ctx context.Context) {
 		live := map[string]bool{}
 		for _, r := range repos {
 			live[r.Path] = true
+			retryMu.Lock()
+			retry := retries[r.Path]
+			if force {
+				retry.next = time.Time{}
+				retries[r.Path] = retry
+			}
+			blocked := time.Now().Before(retry.next)
+			retryMu.Unlock()
+			if blocked {
+				continue
+			}
 			wp := filepath.Join(r.Path, ".gitform")
 			if watcher != nil && !known[wp] {
 				if e = watcher.Add(wp); e == nil {
@@ -348,18 +374,37 @@ func (d *daemon) watch(ctx context.Context) {
 				defer wg.Done()
 				defer l.Unlock()
 				if err := d.engine.ReconcileRepository(ctx, root); err != nil {
-					slog.Error("reconcile failed", "repository", root, "error", err)
+					retryMu.Lock()
+					state := retries[root]
+					if state.delay == 0 {
+						state.delay = 15 * time.Second
+					} else {
+						state.delay *= 2
+					}
+					if state.delay > 5*time.Minute {
+						state.delay = 5 * time.Minute
+					}
+					state.next = time.Now().Add(state.delay)
+					retries[root] = state
+					retryMu.Unlock()
+					slog.Error("reconcile failed; retry scheduled", "repository", root, "retry_after", state.delay, "error", err)
+					return
 				}
+				retryMu.Lock()
+				delete(retries, root)
+				retryMu.Unlock()
 			}(r.Path, lock)
 		}
 		for wp := range known {
 			if !live[filepath.Dir(wp)] {
-				_ = watcher.Remove(wp)
+				if watcher != nil {
+					_ = watcher.Remove(wp)
+				}
 				delete(known, wp)
 			}
 		}
 	}
-	run()
+	run(false)
 	for {
 		if watcher == nil {
 			select {
@@ -367,7 +412,7 @@ func (d *daemon) watch(ctx context.Context) {
 				wg.Wait()
 				return
 			case <-ticker.C:
-				run()
+				run(false)
 			}
 			continue
 		}
@@ -376,14 +421,14 @@ func (d *daemon) watch(ctx context.Context) {
 			wg.Wait()
 			return
 		case <-ticker.C:
-			run()
+			run(false)
 		case event, ok := <-watcher.Events:
 			if !ok {
 				watcher = nil
 				continue
 			}
 			if event.Op&(fsnotify.Write|fsnotify.Create|fsnotify.Rename|fsnotify.Remove) != 0 {
-				run()
+				run(true)
 			}
 		case err, ok := <-watcher.Errors:
 			if ok {

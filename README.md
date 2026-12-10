@@ -46,7 +46,7 @@ pr:
   body: "Document the current workflow."
 ```
 
-Use `gitform status --json`, `gitform events --follow`, and `gitform logs` to inspect progress. `gitform agent start`, `gitform agent status`, and `gitform agent stop` control the per-user agent. `gitform unregister` stops monitoring without undoing completed commits, pushes, or pull requests.
+Use `gitform status --json`, `gitform events --json --follow` (optionally `--after ID`), and `gitform logs` to inspect progress. `gitform agent start`, `gitform agent status`, and `gitform agent stop` control the per-user agent. `gitform unregister` waits for an active repository operation to settle, then stops monitoring without undoing completed commits, pushes, or pull requests.
 
 ## Safety and limits
 

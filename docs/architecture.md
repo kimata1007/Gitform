@@ -93,7 +93,7 @@ Agentはファイル変更通知と定期的な再走査を併用し、登録済
 
 コミットは配列先頭から処理し、既に確定したコミットを認識してスキップする。最初のpendingまたはエラーで後続のコミットを停止する。Pushがreadyなら確定済みの先頭部分をPushできる。ただし不整合や結果不明の場合は依存する操作も停止する。PR作成には有効なリモートheadが必要。未宣言のPushをPR作成のために暗黙実行しない。
 
-リポジトリ間の処理は並列化し、同じGit共通ディレクトリを共有するWorktreeを含むリポジトリ内の書き込みは直列化する。外部Git操作との競合は期待SHAを用いたRef更新で検知する。
+リポジトリ間の処理は並列化し、同じGit共通ディレクトリを共有するWorktreeを含むリポジトリ内の書き込みは直列化する。外部Git操作との競合は期待SHAを用いたRef更新で検知する。Reconciliationの失敗は指数Backoff（15秒から最大5分）で再試行し、宣言ファイル変更時は即時に再走査する。unregisterは同じGit共通ディレクトリの操作ロックを取得してから登録解除する。
 
 ## CommitとSnapshot
 
@@ -119,7 +119,7 @@ Pushは明示的にreadyのときのみ行う。リモートRefを取得して�
 
 GitHub側のPR、リモートRef、CIチェック、Reviewの状態を定期取得する。GitHub操作にはgo-githubを使い、既存の `gh` CLI認証トークンをContext付きで読み込む。既存のPRはタイトルではなくRepository ID、head/base、head repository ID、PR node ID・番号により識別する。PR検索は全stateをページングする。PRタイトル・本文変更は既存PRに反映する。作成前はClosed/Mergedを含め検索し、候補が曖昧なら新規作成しない。
 
-人間がGitHubでPRを閉じた場合は自動Applyを停止し、古い宣言によって勝手に再オープンしない。再オープンは保存済みPRの一致確認に加えて、宣言が明示的にclosedからopen/draftへ変わった場合に限る。Mergedは終端状態とし、再作成しない。
+人間がGitHubでPRを閉じた場合は自動Applyを停止し、Commit・Pushの前にその状態を照合する。PR宣言を削除しても保存済みPRを監視し、Closed/Mergedなら追加のCommit・Pushを行わない。古い宣言によって勝手に再オープンしない。再オープンは保存済みPRの一致確認に加えて、宣言が明示的にclosedからopen/draftへ変わった場合に限る。Mergedは終端状態とし、再作成しない。
 
 CIの待機・実行中・成功・失敗・キャンセル等、Reviewの承認・変更要求、PRのClose/Mergeを検知し、対象SHAを含むイベントを提供する。CIは起動・管理しない。AIへの通知はCLIによる状態取得・イベント購読を初期方式とし、AI本体への自動注入は対象エージェントの連携方式に依存する。
 
@@ -152,9 +152,9 @@ GoのシングルバイナリをLinux/macOSで提供する。一台につき一�
 | gitform agent status | Agent稼働状態 |
 | gitform register | 現在のリポジトリを登録し .gitform/ とローカル除外を設定 |
 | gitform unregister | 監視解除。履歴・PRは変更しない |
-| gitform status | Commit・Push・PR・CIの状態取得 |
+| gitform status [--json] | Commit・Push・PR・CIの状態取得 |
 | gitform logs | ログ取得 |
-| gitform events | イベント取得・購読 |
+| gitform events [--json] [--follow] [--after ID] | JSON Linesイベント取得・購読 |
 | gitform validate | YAML検証 |
 
 独立したinitや手動applyは初期必須コマンドとしない。Agentが自動Applyする。AIにはAGENTS.mdで宣言仕様・禁止事項・状態確認方法を伝える。CLI引数、出力形式、AgentのOS別起動管理は詳細化する。

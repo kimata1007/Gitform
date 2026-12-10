@@ -312,8 +312,12 @@ func (c *Client) ObservePullRequest(ctx context.Context, id domain.RepositoryID,
 			return nil, err
 		}
 		for _, check := range checks.CheckRuns {
+			state := check.GetConclusion()
+			if state == "" {
+				state = check.GetStatus()
+			}
 			payload, _ := json.Marshal(map[string]any{"name": check.GetName(), "status": check.GetStatus(), "conclusion": check.GetConclusion(), "url": check.GetHTMLURL(), "check_run_id": check.GetID()})
-			events = append(events, domain.Event{Repository: string(id), Branch: current.Head, Kind: domain.EventCI, CommitSHA: current.HeadSHA, PullRequestID: current.ID, PullRequestNumber: number, CIState: check.GetConclusion(), Payload: string(payload)})
+			events = append(events, domain.Event{Repository: string(id), Branch: current.Head, Kind: domain.EventCI, CommitSHA: current.HeadSHA, PullRequestID: current.ID, PullRequestNumber: number, CIState: state, Payload: string(payload)})
 		}
 		if response == nil || response.NextPage == 0 {
 			break

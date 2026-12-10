@@ -21,11 +21,13 @@ Reconcilerは望ましい状態と観測状態から必要な操作を決定す�
 - GitHub Repository ID、PR ID、head/base、Commit SHAを照合する。タイトルを識別子にしない。
 - 外部Close/Mergeを観測し、以後の自動操作を停止する。明示的再開の規則を守る。
 - 通常IndexとWorking Treeを変更しない。固定したSnapshotと期待旧Refを用いる。
+- Close/Mergeの観測はCommit/Pushの判断前に行う。Closed/Mergedの既存PRには宣言削除後も追加Commit/Pushしない。
 
 ## Go実装規約
 
 - CLIにはCobraを利用し、引数検証、help、終了コードを統一する。実際の処理をApplicationへ委譲する。
 - context.ContextをI/O、外部コマンド、監視処理に伝播し、タイムアウトとキャンセルを設定する。
+- Reconciliation失敗は指数Backoffで再試行し、宣言変更通知では再走査を早める。
 - errors.Is / errors.Asと型付きエラーを利用し、重要な永続化エラーを無視しない。
 - 名前付き型・定数で状態と操作種別を表現する。SQL接続はStore内部に閉じ込める。
 - 構造化ログと型付きイベントを使用する。機械向けJSON出力を提供する。

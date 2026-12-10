@@ -68,6 +68,36 @@ func TestCompleteCommitIsAtomicWithOperation(t *testing.T) {
 	}
 }
 
+func TestCompleteCommitMismatchRollsBackIdentityAndCompletion(t *testing.T) {
+	ctx := context.Background()
+	s, err := Open(ctx, filepath.Join(t.TempDir(), "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	id, err := s.BeginOperation(ctx, domain.Operation{RepositoryPath: "/repo", Branch: "feature", Kind: domain.OperationCommit, Target: "change"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.PlanOperation(ctx, id, "planned-sha"); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.CompleteCommit(ctx, id, domain.ExecutedCommit{ID: "change", SHA: "other-sha", Tree: "tree", Fingerprint: "fp"}); err == nil {
+		t.Fatal("completion accepted a commit SHA different from the durable plan")
+	}
+	var commits int
+	var phase string
+	if err = s.db.QueryRowContext(ctx, `SELECT count(*) FROM commits WHERE repo_path='/repo'`).Scan(&commits); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.db.QueryRowContext(ctx, `SELECT phase FROM operations WHERE id=?`, id).Scan(&phase); err != nil {
+		t.Fatal(err)
+	}
+	if commits != 0 || phase != string(domain.OperationRunning) {
+		t.Fatalf("rollback state: commits=%d phase=%s", commits, phase)
+	}
+}
+
 func TestMigrationErrorIsReturned(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "state.db")

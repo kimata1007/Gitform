@@ -18,15 +18,21 @@ import (
 )
 
 var Version = "dev"
+var sendRequest = agent.SendContext
 
 func Run(args []string) error {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
+	root := newRoot()
+	root.SetArgs(args)
+	return root.ExecuteContext(ctx)
+}
+
+func newRoot() *cobra.Command {
 	root := &cobra.Command{Use: "gitform", Short: "Reconcile declared Git operations safely", SilenceUsage: true, SilenceErrors: true}
 	root.Version = Version
-	root.SetArgs(args)
 	root.AddCommand(agentCommand(), registerCommand(), unregisterCommand(), validateCommand(), statusCommand(), eventsCommand(), logsCommand())
-	return root.ExecuteContext(ctx)
+	return root
 }
 
 func agentCommand() *cobra.Command {
@@ -34,11 +40,11 @@ func agentCommand() *cobra.Command {
 	cmd.AddCommand(&cobra.Command{Use: "serve", Hidden: true, Args: cobra.NoArgs, RunE: func(*cobra.Command, []string) error { return agent.Serve() }})
 	cmd.AddCommand(&cobra.Command{Use: "start", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error { return start(c.Context()) }})
 	cmd.AddCommand(&cobra.Command{Use: "stop", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
-		_, err := agent.Send(agent.Request{Action: "stop"})
+		_, err := sendRequest(c.Context(), agent.Request{Action: "stop"})
 		return err
 	}})
 	cmd.AddCommand(&cobra.Command{Use: "status", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
-		res, err := agent.Send(agent.Request{Action: "ping"})
+		res, err := sendRequest(c.Context(), agent.Request{Action: "ping"})
 		if err != nil {
 			_, writeErr := fmt.Fprintln(c.OutOrStdout(), "stopped")
 			return writeErr
@@ -53,7 +59,7 @@ func registerCommand() *cobra.Command {
 		if err := start(c.Context()); err != nil {
 			return err
 		}
-		res, err := agent.Send(agent.Request{Action: "register", Path: "."})
+		res, err := sendRequest(c.Context(), agent.Request{Action: "register", Path: "."})
 		if err == nil {
 			_, err = fmt.Fprintln(c.OutOrStdout(), res.Message)
 		}
@@ -62,7 +68,7 @@ func registerCommand() *cobra.Command {
 }
 func unregisterCommand() *cobra.Command {
 	return &cobra.Command{Use: "unregister", Short: "Stop managing the current Git repository", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
-		res, err := agent.Send(agent.Request{Action: "unregister", Path: "."})
+		res, err := sendRequest(c.Context(), agent.Request{Action: "unregister", Path: "."})
 		if err == nil {
 			_, err = fmt.Fprintln(c.OutOrStdout(), res.Message)
 		}
@@ -71,7 +77,7 @@ func unregisterCommand() *cobra.Command {
 }
 func validateCommand() *cobra.Command {
 	return &cobra.Command{Use: "validate", Short: "Validate declarations in the current repository", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
-		res, err := agent.Send(agent.Request{Action: "validate", Path: "."})
+		res, err := sendRequest(c.Context(), agent.Request{Action: "validate", Path: "."})
 		if err == nil {
 			for _, line := range res.Lines {
 				if _, err = fmt.Fprintln(c.OutOrStdout(), line); err != nil {
@@ -85,7 +91,7 @@ func validateCommand() *cobra.Command {
 func statusCommand() *cobra.Command {
 	var asJSON bool
 	cmd := &cobra.Command{Use: "status", Short: "Show reconciled repository state", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
-		res, err := agent.Send(agent.Request{Action: "status", Path: "."})
+		res, err := sendRequest(c.Context(), agent.Request{Action: "status", Path: "."})
 		if err != nil {
 			return err
 		}
@@ -129,6 +135,7 @@ func statusCommand() *cobra.Command {
 }
 func eventsCommand() *cobra.Command {
 	var follow bool
+	var asJSON bool
 	var after int64
 	cmd := &cobra.Command{Use: "events", Short: "Print repository events as JSON Lines", Args: cobra.NoArgs, PreRunE: func(_ *cobra.Command, _ []string) error {
 		if after < 0 {
@@ -137,11 +144,17 @@ func eventsCommand() *cobra.Command {
 		return nil
 	}, RunE: func(c *cobra.Command, _ []string) error {
 		for {
-			res, err := agent.Send(agent.Request{Action: "events", Path: ".", After: after})
+			res, err := sendRequest(c.Context(), agent.Request{Action: "events", Path: ".", After: after})
 			if err != nil {
 				return err
 			}
 			for _, line := range res.Lines {
+				if asJSON {
+					var event domain.Event
+					if err = json.Unmarshal([]byte(line), &event); err != nil {
+						return fmt.Errorf("agent returned an invalid JSON event: %w", err)
+					}
+				}
 				if _, err = fmt.Fprintln(c.OutOrStdout(), line); err != nil {
 					return err
 				}
@@ -164,11 +177,12 @@ func eventsCommand() *cobra.Command {
 	}}
 	cmd.Flags().BoolVar(&follow, "follow", false, "continue waiting for events")
 	cmd.Flags().Int64Var(&after, "after", 0, "print events with IDs greater than this value")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "validate and print structured JSON Lines")
 	return cmd
 }
 func logsCommand() *cobra.Command {
 	return &cobra.Command{Use: "logs", Short: "Print agent logs", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
-		res, err := agent.Send(agent.Request{Action: "logs"})
+		res, err := sendRequest(c.Context(), agent.Request{Action: "logs"})
 		if err == nil {
 			_, err = fmt.Fprint(c.OutOrStdout(), res.Message)
 			return err
@@ -190,7 +204,7 @@ func logsCommand() *cobra.Command {
 }
 
 func start(ctx context.Context) error {
-	if _, err := agent.Send(agent.Request{Action: "ping"}); err == nil {
+	if _, err := sendRequest(ctx, agent.Request{Action: "ping"}); err == nil {
 		return nil
 	}
 	sock, _, err := agent.Paths()
@@ -229,7 +243,7 @@ func start(ctx context.Context) error {
 		case <-deadline.C:
 			return fmt.Errorf("agent failed to start; inspect gitform logs")
 		case <-ticker.C:
-			if _, err = agent.Send(agent.Request{Action: "ping"}); err == nil {
+			if _, err = sendRequest(ctx, agent.Request{Action: "ping"}); err == nil {
 				return nil
 			}
 		}

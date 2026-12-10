@@ -1,0 +1,334 @@
+package tests
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/kimata1007/gitform/internal/adapter/filesystem"
+	gitadapter "github.com/kimata1007/gitform/internal/adapter/git"
+	"github.com/kimata1007/gitform/internal/adapter/sqlite"
+	"github.com/kimata1007/gitform/internal/application"
+	"github.com/kimata1007/gitform/internal/application/apply"
+	"github.com/kimata1007/gitform/internal/application/monitor"
+	"github.com/kimata1007/gitform/internal/application/reconcile"
+	"github.com/kimata1007/gitform/internal/domain"
+)
+
+type e2eGitHub struct {
+	mu                 sync.Mutex
+	requestID          domain.RepositoryID
+	pr                 *domain.PullRequestRecord
+	headSHA            domain.CommitSHA
+	createCall         int
+	listCalls          int
+	loseCreateResponse bool
+}
+
+type e2eStore struct {
+	application.StateStore
+	loseCommitEvent bool
+}
+
+func (s *e2eStore) AppendEvent(ctx context.Context, event domain.Event) error {
+	if s.loseCommitEvent && event.Kind == domain.EventCommit {
+		s.loseCommitEvent = false
+		return errors.New("simulated stop before commit identity persistence")
+	}
+	return s.StateStore.AppendEvent(ctx, event)
+}
+
+type e2eGit struct {
+	application.Git
+	mu                    sync.Mutex
+	loseRefUpdateResponse bool
+	losePushResponse      bool
+}
+
+func (g *e2eGit) Open(ctx context.Context, path string) (application.GitRepository, error) {
+	repo, err := g.Git.Open(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	return &e2eGitRepository{GitRepository: repo, owner: g}, nil
+}
+
+type e2eGitRepository struct {
+	application.GitRepository
+	owner *e2eGit
+}
+
+func (r *e2eGitRepository) UpdateRef(ctx context.Context, branch domain.Branch, commit domain.DraftCommit) error {
+	if err := r.GitRepository.UpdateRef(ctx, branch, commit); err != nil {
+		return err
+	}
+	r.owner.mu.Lock()
+	lose := r.owner.loseRefUpdateResponse
+	r.owner.loseRefUpdateResponse = false
+	r.owner.mu.Unlock()
+	if lose {
+		return errors.New("simulated lost ref update response")
+	}
+	return nil
+}
+
+func (r *e2eGitRepository) Push(ctx context.Context, remote string, branch domain.Branch, sha domain.CommitSHA) error {
+	if err := r.GitRepository.Push(ctx, remote, branch, sha); err != nil {
+		return err
+	}
+	r.owner.mu.Lock()
+	lose := r.owner.losePushResponse
+	r.owner.losePushResponse = false
+	r.owner.mu.Unlock()
+	if lose {
+		return errors.New("simulated lost push response")
+	}
+	return nil
+}
+
+func (g *e2eGitHub) RepositoryID(context.Context, string) (domain.RepositoryID, error) {
+	return g.requestID, nil
+}
+func (g *e2eGitHub) FindPullRequests(_ context.Context, id domain.RepositoryID, head, base domain.Branch) ([]domain.PullRequestRecord, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.listCalls++
+	if g.pr == nil || g.pr.RepositoryID != id || g.pr.Head != head || g.pr.Base != base {
+		return nil, nil
+	}
+	return []domain.PullRequestRecord{*g.pr}, nil
+}
+func (g *e2eGitHub) GetPullRequest(_ context.Context, id domain.RepositoryID, prID domain.PullRequestID, _ int) (domain.PullRequestRecord, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.pr == nil || g.pr.RepositoryID != id || g.pr.ID != prID {
+		return domain.PullRequestRecord{}, fmt.Errorf("pull request not found")
+	}
+	return *g.pr, nil
+}
+func (g *e2eGitHub) CreatePullRequest(_ context.Context, id domain.RepositoryID, head, base domain.Branch, title, body string, draft bool) (domain.PullRequestRecord, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.createCall++
+	g.pr = &domain.PullRequestRecord{RepositoryID: id, ID: "PR_e2e", Number: 1, HeadRepositoryID: id, Head: head, Base: base, State: "open", IsDraft: draft, Title: title, Body: body, HeadSHA: g.headSHA}
+	lose := g.loseCreateResponse
+	g.loseCreateResponse = false
+	if lose {
+		return *g.pr, errors.New("simulated lost PR creation response")
+	}
+	return *g.pr, nil
+}
+func (g *e2eGitHub) UpdatePullRequest(_ context.Context, _ domain.RepositoryID, current domain.PullRequestRecord, title, body string) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	current.Title, current.Body = title, body
+	g.pr = &current
+	return nil
+}
+func (g *e2eGitHub) SetDraft(_ context.Context, _ domain.RepositoryID, current domain.PullRequestRecord, draft bool) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	current.IsDraft = draft
+	g.pr = &current
+	return nil
+}
+func (g *e2eGitHub) ClosePullRequest(_ context.Context, _ domain.RepositoryID, current domain.PullRequestRecord) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	current.State = "closed"
+	g.pr = &current
+	return nil
+}
+func (g *e2eGitHub) ReopenPullRequest(_ context.Context, _ domain.RepositoryID, current domain.PullRequestRecord) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	current.State = "open"
+	g.pr = &current
+	return nil
+}
+func (*e2eGitHub) ObservePullRequest(context.Context, domain.RepositoryID, domain.PullRequestRecord) ([]domain.Event, error) {
+	return nil, nil
+}
+
+func TestCommitPushAndPRReconcileIsIdempotent(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	repoPath := filepath.Join(root, "work")
+	remotePath := filepath.Join(root, "remote.git")
+	runGit(t, root, "init", "--bare", "--quiet", remotePath)
+	runGit(t, root, "init", "--quiet", "--initial-branch=main", repoPath)
+	runGit(t, repoPath, "config", "user.name", "Gitform test")
+	runGit(t, repoPath, "config", "user.email", "gitform-test@example.invalid")
+	if err := os.WriteFile(filepath.Join(repoPath, "base.txt"), []byte("base\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, repoPath, "add", "base.txt")
+	runGit(t, repoPath, "commit", "--quiet", "-m", "base")
+	runGit(t, repoPath, "remote", "add", "origin", remotePath)
+	runGit(t, repoPath, "push", "--quiet", "origin", "main")
+	if err := os.WriteFile(filepath.Join(repoPath, "new.txt"), []byte("managed\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	planDir := filepath.Join(repoPath, ".gitform")
+	if err := os.Mkdir(planDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	plan := "version: 1\nbranch: feature/e2e\ncommits:\n  - id: add-managed-file\n    state: ready\n    message: 'feat: add managed file'\n    files:\n      - new.txt\npush:\n  state: ready\n  remote: origin\npr:\n  state: open\n  title: E2E pull request\n  base: main\n  body: Created by the integration test.\n"
+	if err := os.WriteFile(filepath.Join(planDir, "feature.yaml"), []byte(plan), 0600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := sqlite.Open(ctx, filepath.Join(root, "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+	git := gitadapter.Adapter{}
+	repo, err := git.Open(ctx, repoPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = store.RegisterRepository(ctx, domain.Repository{Path: repo.RootPath(), CommonDir: repo.CommonDirPath()}); err != nil {
+		t.Fatal(err)
+	}
+	github := &e2eGitHub{requestID: "repo-42"}
+	files := filesystem.Adapter{}
+	serviceStore := &e2eStore{StateStore: store, loseCommitEvent: true}
+	gitWithLostResponses := &e2eGit{Git: git, loseRefUpdateResponse: true, losePushResponse: true}
+	github.loseCreateResponse = true
+	engine := &apply.Engine{Files: files, GitHub: github, Store: serviceStore}
+	service := &reconcile.Service{Apply: engine, Monitor: &monitor.Service{GitHub: github, Store: serviceStore}, Files: files, Git: gitWithLostResponses, GitHub: github, Store: serviceStore}
+
+	if err = service.ReconcileRepository(ctx, repoPath); err == nil || !strings.Contains(err.Error(), "simulated stop") {
+		t.Fatalf("first pass error=%v, want commit persistence fault", err)
+	}
+	// Reobserve the ref from the durable planned SHA, record the commit, and
+	// continue one external operation per pass.
+	if err = service.ReconcileRepository(ctx, repoPath); err != nil {
+		t.Fatal(err)
+	}
+	commit, found, err := store.Commit(ctx, repo.RootPath(), "feature/e2e", "add-managed-file")
+	if err != nil || !found {
+		t.Fatalf("commit was not recorded: found=%t err=%v", found, err)
+	}
+	github.headSHA = commit.SHA
+	if err = service.ReconcileRepository(ctx, repoPath); err != nil {
+		t.Fatal(err)
+	}
+	remoteSHA, exists, err := repo.RemoteSHA(ctx, "origin", "feature/e2e")
+	if err != nil || !exists || remoteSHA != commit.SHA {
+		t.Fatalf("remote head=(%s,%t,%v), want %s", remoteSHA, exists, err, commit.SHA)
+	}
+	if err = service.ReconcileRepository(ctx, repoPath); err != nil {
+		t.Fatal(err)
+	}
+	for range 100 {
+		if err = service.ReconcileRepository(ctx, repoPath); err != nil {
+			t.Fatal(err)
+		}
+	}
+	github.mu.Lock()
+	github.pr.State = "closed" // A human closes the PR outside Gitform.
+	github.mu.Unlock()
+	plan = strings.Replace(plan, "state: open\n  title: E2E pull request", "state: closed\n  title: E2E pull request", 1)
+	if err = os.WriteFile(filepath.Join(planDir, "feature.yaml"), []byte(plan), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err = service.ReconcileRepository(ctx, repoPath); err != nil {
+		t.Fatal(err)
+	}
+	secondPlan := "  - id: add-second-managed-file\n    state: ready\n    message: 'feat: add second managed file'\n    files:\n      - second.txt\n"
+	plan = strings.Replace(plan, "state: closed\n  title: E2E pull request", "state: open\n  title: E2E pull request", 1)
+	plan = strings.Replace(plan, "      - new.txt\npush:", "      - new.txt\n"+secondPlan+"push:", 1)
+	if err = os.WriteFile(filepath.Join(repoPath, "second.txt"), []byte("second managed\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(planDir, "feature.yaml"), []byte(plan), 0600); err != nil {
+		t.Fatal(err)
+	}
+	beforeStatus := runGit(t, repoPath, "status", "--porcelain", "--untracked-files=all")
+	beforeIndex := runGit(t, repoPath, "ls-files", "--stage")
+	if err = service.ReconcileRepository(ctx, repoPath); err != nil {
+		t.Fatal(err)
+	}
+	secondCommit, found, err := store.Commit(ctx, repo.RootPath(), "feature/e2e", "add-second-managed-file")
+	if err != nil || !found {
+		t.Fatalf("second commit was not recorded: found=%t err=%v", found, err)
+	}
+	intent, err := store.PullRequestReopenIntent(ctx, repo.RootPath(), "feature/e2e")
+	if err != nil || !intent {
+		t.Fatalf("reopen intent after commit=(%t,%v), want persisted", intent, err)
+	}
+	if err = service.ReconcileRepository(ctx, repoPath); err != nil { // Push the new commit before reopening.
+		t.Fatal(err)
+	}
+	github.mu.Lock()
+	github.pr.HeadSHA = secondCommit.SHA
+	github.mu.Unlock()
+	if err = service.ReconcileRepository(ctx, repoPath); err != nil {
+		t.Fatal(err)
+	}
+	github.mu.Lock()
+	reopened := github.pr.State == "open"
+	github.mu.Unlock()
+	intent, err = store.PullRequestReopenIntent(ctx, repo.RootPath(), "feature/e2e")
+	if err != nil || intent || !reopened {
+		t.Fatalf("reopen completion: state-open=%t intent=%t err=%v", reopened, intent, err)
+	}
+	github.mu.Lock()
+	createCalls := github.createCall
+	github.mu.Unlock()
+	if createCalls != 1 {
+		t.Fatalf("PR create called %d times, want 1", createCalls)
+	}
+	pr, found, err := store.PullRequest(ctx, repo.RootPath(), "feature/e2e")
+	if err != nil || !found || pr.HeadSHA != secondCommit.SHA {
+		t.Fatalf("stored PR head=(%+v,%t,%v), want commit %s", pr, found, err, secondCommit.SHA)
+	}
+	branchCommits := runGit(t, repoPath, "rev-list", "--count", "refs/heads/feature/e2e")
+	if branchCommits != "3" {
+		t.Fatalf("managed branch has %s commits, want base plus two declared commits", branchCommits)
+	}
+	if got := runGit(t, repoPath, "status", "--porcelain", "--untracked-files=all"); got != beforeStatus {
+		t.Fatalf("worktree status changed: before=%q after=%q", beforeStatus, got)
+	}
+	if got := runGit(t, repoPath, "ls-files", "--stage"); got != beforeIndex {
+		t.Fatalf("normal index changed: before=%q after=%q", beforeIndex, got)
+	}
+	status, err := store.Status(ctx, repo.RootPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(status.Unresolved) != 0 {
+		t.Fatalf("unresolved operations remain: %+v", status.Unresolved)
+	}
+	events, err := store.Events(ctx, repo.RootPath(), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[domain.EventKind]bool{}
+	for _, event := range events {
+		seen[event.Kind] = true
+	}
+	for _, kind := range []domain.EventKind{domain.EventCommit, domain.EventPush, domain.EventPullRequest} {
+		if !seen[kind] {
+			t.Errorf("missing persisted %s event", kind)
+		}
+	}
+}
+
+func runGit(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.CommandContext(context.Background(), "git", args...)
+	cmd.Dir = dir
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, output)
+	}
+	return strings.TrimSpace(string(output))
+}

@@ -1,6 +1,6 @@
 # Gitform アーキテクチャ
 
-ステータス：基本設計。実装・検証前。図は [diagrams.md](diagrams.md) を参照する。
+ステータス：初期Go実装あり。実GitHub統合試験とクラッシュ境界の試験は未実施。図は [diagrams.md](diagrams.md) を参照する。
 
 ## 目的
 
@@ -66,6 +66,8 @@ pr:
 
 初期実装では対象ファイル・Globを明示指定する。AddはCommitに内包する。単一ファイル内部のHunk・シンボル単位の分割や意味的な自動分類は行わない。削除、リネーム、モード変更、シンボリックリンクなどの扱いは検証し、未対応ケースはエラーにする。コミットIDは宣言内で一意で、実行後も変更しない。未知のキー、不正なState、重複ID、同じブランチを管理する複数の有効な宣言はエラーとする。必要なベースRefの指定方法、Globの詳細、Planの識別世代は詳細化対象。
 
+初期実装ではGlobにGoの `filepath.Glob` を使い、パスはリポジトリ相対とする。Globは再帰記法を追加せず、ディレクトリ・symlink・特殊ファイルは拒否する。削除は存在しない明示パスとして表現し、renameはGit Tree上の削除と追加として扱う。管理ブランチが既にあればそのRefを親とし、新規ブランチは現在の `HEAD` を親とする（未作成リポジトリではルートコミット）。管理ブランチがどのWorktreeでもcheckout中ならCommitを拒否する。Plan世代には宣言YAMLのSHA-256を保存し、Commitの不変性は宣言ID・message・filesの指紋で照合する。
+
 未実行のコミットは編集できる。実行済みコミットの内容変更は拒否し、既存履歴の書き換えは行わない。宣言を削除してもGit履歴やPRを削除しない。実行済みの識別情報はSQLiteに保持する。宣言ファイルは完了後も残せる。自動削除・アーカイブ状態は設けない。
 
 ## アーキテクチャ
@@ -101,7 +103,7 @@ Agentはファイル変更通知と定期的な再走査を併用し、登録済
 2. 取得中の変更を再検証する。変更を検知した場合は再取得または延期する。
 3. GIT_INDEX_FILE で一時Indexを指定し、git read-tree で期待する親CommitのTreeを読み込む。
 4. git hash-object / git update-index などで取得済みの変更を反映し、git write-tree でTreeを生成する。
-5. git commit-tree でコミットを作成する。Author等は既存Git設定に従う。管理用Trailerは追加しない。
+5. git commit-tree でコミットを作成する。Author等は既存Git設定に従い、宣言パスのclean filterと `commit.gpgsign` を尊重する。Gitformは `pre-commit`・`prepare-commit-msg`・`commit-msg`・`post-commit` hookを一時Indexに対して安全に実行できないため、該当hookが有効ならCommitを拒否する。管理用Trailerは追加しない。
 6. SQLiteに予定SHAと期待する旧Refを永続化してから、git update-ref の比較付き原子的更新でRefを更新する。
 7. Gitの実状態を確認し、SQLiteに完了を記録する。
 

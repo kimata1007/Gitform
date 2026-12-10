@@ -595,14 +595,10 @@ func (d *daemon) apply(r *gitx.Repo, p *plan.Plan, allowReopen bool) error {
 			return e
 		}
 		sha, tree, e = r.Commit(p.Branch, c.ID, c.Message, files, ref, func(s, t string) error {
-			_, e := d.db.DB.Exec(`UPDATE operations SET planned=?,updated_at=CURRENT_TIMESTAMP WHERE id=?`, s, idOp)
-			return e
+			return d.db.RecordPlannedCommit(idOp, s)
 		})
 		if e != nil {
 			_ = d.db.FinishOperation(idOp, "error", e.Error())
-			return e
-		}
-		if e = d.db.FinishOperation(idOp, "done", ""); e != nil {
 			return e
 		}
 		parentB, e := r.Run("show", "-s", "--format=%P", sha)
@@ -610,7 +606,7 @@ func (d *daemon) apply(r *gitx.Repo, p *plan.Plan, allowReopen bool) error {
 			return e
 		}
 		parent = strings.TrimSpace(string(parentB))
-		if e = d.db.RecordCommit(r.Root, p.Branch, c.ID, sha, tree, parent, fp); e != nil {
+		if e = d.db.CompleteCommit(idOp, r.Root, p.Branch, c.ID, sha, tree, parent, fp); e != nil {
 			return e
 		}
 		if e = d.db.Event(r.Root, p.Branch, "commit", sha, c.Message); e != nil {
@@ -730,7 +726,11 @@ func (d *daemon) applyPR(r *gitx.Repo, p *plan.Plan, head string, exists bool, a
 		if found == nil {
 			return fmt.Errorf("PR creation outcome is unknown; no matching PR found, human confirmation required")
 		}
-		if e = d.db.FinishOperation(opID, "done", "recovered by repository/head/base lookup"); e != nil {
+		repoID, err := gh.RepositoryID(r.Root)
+		if err != nil {
+			return err
+		}
+		if e = d.db.CompletePR(opID, r.Root, p.Branch, repoID, found.ID, found.Number, found.HeadRefName, found.BaseRefName, strings.ToLower(found.State)); e != nil {
 			return e
 		}
 	}
@@ -785,7 +785,13 @@ func (d *daemon) applyPR(r *gitx.Repo, p *plan.Plan, head string, exists bool, a
 			_ = d.db.FinishOperation(op, "unknown", e.Error())
 			return fmt.Errorf("PR create result uncertain; refusing retry: %w", e)
 		}
-		_ = d.db.FinishOperation(op, "done", "")
+		repoID, e = gh.RepositoryID(r.Root)
+		if e != nil {
+			return e
+		}
+		if e = d.db.CompletePR(op, r.Root, p.Branch, repoID, created.ID, created.Number, p.Branch, pr.Base, strings.ToLower(created.State)); e != nil {
+			return e
+		}
 		found = &created
 	}
 	if strings.EqualFold(found.State, "CLOSED") {

@@ -1,0 +1,121 @@
+package reconcile
+
+import (
+	"fmt"
+
+	"github.com/kimata1007/gitform/internal/domain"
+)
+
+type Observation struct {
+	BranchHead                domain.CommitSHA
+	BranchExists              bool
+	RemoteHead                domain.CommitSHA
+	RemoteExists              bool
+	RemoteIsAncestor          bool
+	Commits                   map[domain.CommitID]domain.ExecutedCommit
+	PullRequests              []domain.PullRequestRecord
+	PullRequestOutcomeUnknown bool
+	AllowReopen               bool
+}
+type Action struct {
+	Kind        domain.OperationKind
+	Commit      *domain.Commit
+	PullRequest *domain.PullRequestRecord
+}
+type Decision struct {
+	Actions []Action
+	Blocked string
+	Pending bool
+}
+
+// Decide is a pure comparison of the declaration and observed Git/GitHub state.
+func Decide(plan domain.Plan, observed Observation) Decision {
+	d := Decision{}
+	previous := domain.CommitSHA("")
+	gap := false
+	for i := range plan.Commits {
+		commit := plan.Commits[i]
+		executed, ok := observed.Commits[commit.ID]
+		if !ok {
+			gap = true
+			if commit.State == domain.CommitPending {
+				d.Pending = true
+				break
+			}
+			if gap {
+				c := commit
+				d.Actions = append(d.Actions, Action{Kind: domain.OperationCommit, Commit: &c})
+				return d
+			}
+		} else {
+			if gap {
+				return Decision{Blocked: fmt.Sprintf("completed commit %q follows an unexecuted commit", commit.ID)}
+			}
+			if executed.Fingerprint != domain.Fingerprint(commit) {
+				return Decision{Blocked: fmt.Sprintf("completed commit %q was edited", commit.ID)}
+			}
+			if previous != "" && executed.Parent != previous {
+				return Decision{Blocked: "completed commit order changed"}
+			}
+			previous = executed.SHA
+		}
+	}
+	if d.Pending {
+		return d
+	}
+	if plan.Push != nil && plan.Push.State == domain.PushReady && observed.BranchExists {
+		if observed.RemoteExists && observed.RemoteHead != observed.BranchHead && !observed.RemoteIsAncestor {
+			return Decision{Blocked: "remote branch is ahead or diverged"}
+		}
+		if observed.RemoteHead != observed.BranchHead {
+			d.Actions = append(d.Actions, Action{Kind: domain.OperationPush})
+		}
+	}
+	if plan.PullRequest == nil {
+		return d
+	}
+	if plan.PullRequest.State != domain.PRClosed && (plan.Push == nil || plan.Push.State != domain.PushReady) {
+		d.Blocked = "pull request requires an explicitly ready push"
+		return d
+	}
+	if observed.PullRequestOutcomeUnknown {
+		return Decision{Blocked: "pull request creation outcome is unknown"}
+	}
+	var match *domain.PullRequestRecord
+	for i := range observed.PullRequests {
+		pr := observed.PullRequests[i]
+		if pr.Head == plan.Branch && pr.Base == domain.Branch(plan.PullRequest.Base) {
+			if match != nil {
+				return Decision{Blocked: "multiple pull requests match the declared head and base"}
+			}
+			copy := pr
+			match = &copy
+		}
+	}
+	if match == nil && plan.PullRequest.State != domain.PRClosed {
+		d.Actions = append(d.Actions, Action{Kind: domain.OperationPullRequestCreate})
+		return d
+	}
+	if match != nil {
+		if match.State == "merged" {
+			return Decision{Blocked: "merged pull requests are terminal"}
+		}
+		if plan.PullRequest.State == domain.PRClosed {
+			if match.State != "closed" {
+				d.Actions = append(d.Actions, Action{Kind: domain.OperationPullRequestClose, PullRequest: match})
+			}
+			return d
+		}
+		if match.State == "closed" {
+			if !observed.AllowReopen {
+				return Decision{Blocked: "pull request was closed externally; change the declaration from closed to open or draft to explicitly reopen it"}
+			}
+			d.Actions = append(d.Actions, Action{Kind: domain.OperationPullRequestReopen, PullRequest: match})
+			return d
+		}
+		if match.Title != plan.PullRequest.Title || match.Body != plan.PullRequest.Body || (plan.PullRequest.State == domain.PRDraft) != match.IsDraft {
+			d.Actions = append(d.Actions, Action{Kind: domain.OperationPullRequestUpdate, PullRequest: match})
+		}
+	}
+	return d
+}

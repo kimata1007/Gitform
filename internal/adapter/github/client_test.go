@@ -1,0 +1,119 @@
+package github
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"strconv"
+	"strings"
+	"testing"
+
+	gh "github.com/google/go-github/v93/github"
+)
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+func mockResponse(req *http.Request, status int, header http.Header, body any) *http.Response {
+	b, _ := json.Marshal(body)
+	if header == nil {
+		header = make(http.Header)
+	}
+	header.Set("Content-Type", "application/json")
+	return &http.Response{StatusCode: status, Header: header, Body: io.NopCloser(strings.NewReader(string(b))), Request: req}
+}
+
+func TestFindPullRequestsPaginatesAndFiltersHeadRepository(t *testing.T) {
+	pageCount := 0
+	httpClient := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path == "/api/v3/repos/acme/demo" {
+			return mockResponse(r, 200, nil, map[string]any{"id": 42, "name": "demo", "owner": map[string]any{"login": "acme"}}), nil
+		}
+		if r.URL.Path != "/api/v3/repos/acme/demo/pulls" {
+			t.Errorf("path=%s", r.URL.Path)
+		}
+		if r.URL.Query().Get("state") != "all" {
+			t.Errorf("state=%q", r.URL.Query().Get("state"))
+		}
+		pageCount++
+		header := make(http.Header)
+		page := r.URL.Query().Get("page")
+		if page == "1" {
+			next := *r.URL
+			query := next.Query()
+			query.Set("page", "2")
+			next.RawQuery = query.Encode()
+			header.Set("Link", fmt.Sprintf("<%s>; rel=\"next\"", next.String()))
+		}
+		var prs []map[string]any
+		if page == "1" {
+			prs = []map[string]any{mapPR(1, 42, "acme", "feature", "main", "open")}
+		} else {
+			prs = []map[string]any{mapPR(2, 99, "fork", "feature", "main", "open"), mapPR(3, 42, "acme", "feature", "main", "open")}
+		}
+		return mockResponse(r, 200, header, prs), nil
+	})}
+	client := New(httpClient)
+	id, err := client.RepositoryID(context.Background(), "https://github.test/acme/demo.git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := client.FindPullRequests(context.Background(), id, "feature", "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].Number != 1 || got[1].Number != 3 {
+		t.Fatalf("unexpected PRs: %+v", got)
+	}
+	if pageCount != 2 {
+		t.Fatalf("requested %d pages, want 2", pageCount)
+	}
+}
+
+func TestCreatePullRequestUsesDraftAndPersistsIDs(t *testing.T) {
+	var received gh.CreatePullRequest
+	httpClient := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path == "/api/v3/repos/acme/demo" {
+			return mockResponse(r, 200, nil, map[string]any{"id": 42, "name": "demo", "owner": map[string]any{"login": "acme"}}), nil
+		}
+		if r.URL.Path != "/api/v3/repos/acme/demo/pulls" {
+			t.Errorf("path=%s", r.URL.Path)
+		}
+		if err := json.NewDecoder(r.Body).Decode(&received); err != nil {
+			t.Error(err)
+		}
+		return mockResponse(r, 201, nil, mapPR(17, 42, "acme", "feature", "main", "open")), nil
+	})}
+	client := New(httpClient)
+	id, err := client.RepositoryID(context.Background(), "https://github.test/acme/demo.git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pr, err := client.CreatePullRequest(context.Background(), id, "feature", "main", "Title", "Body", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if received.GetDraft() != true || received.Head != "feature" || received.Base != "main" {
+		t.Fatalf("request=%s", gh.Stringify(received))
+	}
+	if pr.ID != "PR_node17" || pr.Number != 17 || pr.RepositoryID != "42" {
+		t.Fatalf("record=%+v", pr)
+	}
+}
+func mapPR(number, headRepoID int, owner, head, base, state string) map[string]any {
+	return map[string]any{"id": number, "node_id": "PR_node" + strconv.Itoa(number), "number": number, "state": state, "title": "title", "body": "body", "draft": false, "head": map[string]any{"ref": head, "sha": "headsha", "repo": map[string]any{"id": headRepoID, "name": "demo", "owner": map[string]any{"login": owner}}}, "base": map[string]any{"ref": base, "repo": map[string]any{"id": 42, "name": "demo", "owner": map[string]any{"login": "acme"}}}}
+}
+
+func TestParseRemoteURLs(t *testing.T) {
+	for _, remote := range []string{"https://github.com/acme/demo.git", "git@github.com:acme/demo.git"} {
+		owner, name, host, err := parseRemote(remote)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Join([]string{owner, name, host}, "/") != "acme/demo/github.com" {
+			t.Fatalf("%s parsed as %s/%s %s", remote, owner, name, host)
+		}
+	}
+}

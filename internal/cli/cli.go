@@ -1,201 +1,237 @@
 package cli
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
-	"strconv"
-	"strings"
+	"syscall"
 	"time"
 
 	"github.com/kimata1007/gitform/internal/agent"
-	"github.com/kimata1007/gitform/internal/gitx"
-	"github.com/kimata1007/gitform/internal/plan"
-	"github.com/kimata1007/gitform/internal/store"
+	"github.com/kimata1007/gitform/internal/domain"
+	"github.com/spf13/cobra"
 )
 
+var Version = "dev"
+
 func Run(args []string) error {
-	if len(args) == 0 {
-		return usage()
-	}
-	switch args[0] {
-	case "agent":
-		if len(args) < 2 {
-			return usage()
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	root := &cobra.Command{Use: "gitform", Short: "Reconcile declared Git operations safely", SilenceUsage: true, SilenceErrors: true}
+	root.Version = Version
+	root.SetArgs(args)
+	root.AddCommand(agentCommand(), registerCommand(), unregisterCommand(), validateCommand(), statusCommand(), eventsCommand(), logsCommand())
+	return root.ExecuteContext(ctx)
+}
+
+func agentCommand() *cobra.Command {
+	cmd := &cobra.Command{Use: "agent", Short: "Manage the local Gitform agent", Args: cobra.NoArgs}
+	cmd.AddCommand(&cobra.Command{Use: "serve", Hidden: true, Args: cobra.NoArgs, RunE: func(*cobra.Command, []string) error { return agent.Serve() }})
+	cmd.AddCommand(&cobra.Command{Use: "start", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error { return start(c.Context()) }})
+	cmd.AddCommand(&cobra.Command{Use: "stop", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
+		_, err := agent.Send(agent.Request{Action: "stop"})
+		return err
+	}})
+	cmd.AddCommand(&cobra.Command{Use: "status", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
+		res, err := agent.Send(agent.Request{Action: "ping"})
+		if err != nil {
+			_, writeErr := fmt.Fprintln(c.OutOrStdout(), "stopped")
+			return writeErr
 		}
-		switch args[1] {
-		case "serve":
-			return agent.Serve()
-		case "start":
-			return start()
-		case "stop":
-			_, e := agent.Send(agent.Request{Action: "stop"})
-			return e
-		case "status":
-			r, e := agent.Send(agent.Request{Action: "ping"})
-			if e == nil {
-				fmt.Println(r.Message)
+		_, err = fmt.Fprintln(c.OutOrStdout(), res.Message)
+		return err
+	}})
+	return cmd
+}
+func registerCommand() *cobra.Command {
+	return &cobra.Command{Use: "register", Short: "Register the current Git repository", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
+		if err := start(c.Context()); err != nil {
+			return err
+		}
+		res, err := agent.Send(agent.Request{Action: "register", Path: "."})
+		if err == nil {
+			_, err = fmt.Fprintln(c.OutOrStdout(), res.Message)
+		}
+		return err
+	}}
+}
+func unregisterCommand() *cobra.Command {
+	return &cobra.Command{Use: "unregister", Short: "Stop managing the current Git repository", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
+		res, err := agent.Send(agent.Request{Action: "unregister", Path: "."})
+		if err == nil {
+			_, err = fmt.Fprintln(c.OutOrStdout(), res.Message)
+		}
+		return err
+	}}
+}
+func validateCommand() *cobra.Command {
+	return &cobra.Command{Use: "validate", Short: "Validate declarations in the current repository", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
+		res, err := agent.Send(agent.Request{Action: "validate", Path: "."})
+		if err == nil {
+			for _, line := range res.Lines {
+				if _, err = fmt.Fprintln(c.OutOrStdout(), line); err != nil {
+					return err
+				}
+			}
+		}
+		return err
+	}}
+}
+func statusCommand() *cobra.Command {
+	var asJSON bool
+	cmd := &cobra.Command{Use: "status", Short: "Show reconciled repository state", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
+		res, err := agent.Send(agent.Request{Action: "status", Path: "."})
+		if err != nil {
+			return err
+		}
+		if len(res.Lines) == 0 {
+			return nil
+		}
+		var status domain.RepositoryStatus
+		if err = json.Unmarshal([]byte(res.Lines[0]), &status); err != nil {
+			return err
+		}
+		if asJSON {
+			return json.NewEncoder(c.OutOrStdout()).Encode(status)
+		}
+		if _, err = fmt.Fprintf(c.OutOrStdout(), "Repository: %s\n", status.Repository); err != nil {
+			return err
+		}
+		for _, p := range status.Plans {
+			if _, err = fmt.Fprintf(c.OutOrStdout(), "Branch: %s\n", p.Branch); err != nil {
+				return err
+			}
+			if p.Ref != "" {
+				if _, err = fmt.Fprintf(c.OutOrStdout(), "  head: %s\n", p.Ref); err != nil {
+					return err
+				}
+			}
+			for _, commit := range p.Commits {
+				if _, err = fmt.Fprintf(c.OutOrStdout(), "  commit %s: %s %s\n", commit.ID, commit.State, commit.SHA); err != nil {
+					return err
+				}
+			}
+		}
+		for _, op := range status.Unresolved {
+			if _, err = fmt.Fprintf(c.OutOrStdout(), "Unresolved operation %d: %s %s\n", op.ID, op.Kind, op.Phase); err != nil {
+				return err
+			}
+		}
+		return nil
+	}}
+	cmd.Flags().BoolVar(&asJSON, "json", false, "print machine-readable JSON")
+	return cmd
+}
+func eventsCommand() *cobra.Command {
+	var follow bool
+	var after int64
+	cmd := &cobra.Command{Use: "events", Short: "Print repository events as JSON Lines", Args: cobra.NoArgs, PreRunE: func(_ *cobra.Command, _ []string) error {
+		if after < 0 {
+			return fmt.Errorf("--after must be zero or greater")
+		}
+		return nil
+	}, RunE: func(c *cobra.Command, _ []string) error {
+		for {
+			res, err := agent.Send(agent.Request{Action: "events", Path: ".", After: after})
+			if err != nil {
+				return err
+			}
+			for _, line := range res.Lines {
+				if _, err = fmt.Fprintln(c.OutOrStdout(), line); err != nil {
+					return err
+				}
+				var event domain.Event
+				if json.Unmarshal([]byte(line), &event) == nil && event.ID > after {
+					after = event.ID
+				}
+			}
+			if !follow {
 				return nil
 			}
-			fmt.Println("stopped")
+			timer := time.NewTimer(time.Second)
+			select {
+			case <-c.Context().Done():
+				timer.Stop()
+				return c.Context().Err()
+			case <-timer.C:
+			}
+		}
+	}}
+	cmd.Flags().BoolVar(&follow, "follow", false, "continue waiting for events")
+	cmd.Flags().Int64Var(&after, "after", 0, "print events with IDs greater than this value")
+	return cmd
+}
+func logsCommand() *cobra.Command {
+	return &cobra.Command{Use: "logs", Short: "Print agent logs", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
+		res, err := agent.Send(agent.Request{Action: "logs"})
+		if err == nil {
+			_, err = fmt.Fprint(c.OutOrStdout(), res.Message)
+			return err
+		}
+		_, pid, pathErr := agent.Paths()
+		if pathErr != nil {
+			return pathErr
+		}
+		if errors.Is(err, os.ErrNotExist) {
 			return nil
-		default:
-			return usage()
 		}
-	case "register":
-		if e := startIfNeeded(); e != nil {
-			return e
+		b, readErr := os.ReadFile(filepath.Join(filepath.Dir(pid), "agent.log"))
+		if readErr != nil && !os.IsNotExist(readErr) {
+			return readErr
 		}
-		r, e := agent.Send(agent.Request{Action: "register", Path: "."})
-		if e == nil {
-			fmt.Println(r.Message)
-		}
-		return e
-	case "unregister":
-		r, e := agent.Send(agent.Request{Action: "unregister", Path: "."})
-		if e == nil {
-			fmt.Println(r.Message)
-		}
-		return e
-	case "validate":
-		return validate()
-	case "status":
-		r, e := agent.Send(agent.Request{Action: "status", Path: "."})
-		if e != nil {
-			return e
-		}
-		for _, line := range r.Lines {
-			fmt.Println(line)
-		}
-		if len(r.Lines) == 0 {
-			fmt.Println("No commits or plans")
-		}
-		return nil
-	case "logs":
-		sock, _, e := agent.Paths()
-		if e != nil {
-			return e
-		}
-		b, e := os.ReadFile(filepath.Join(filepath.Dir(sock), "agent.log"))
-		if e != nil && !os.IsNotExist(e) {
-			return e
-		}
-		fmt.Print(string(b))
-		return nil
-	case "events":
-		return events(args[1:])
-	default:
-		return usage()
-	}
+		_, err = fmt.Fprint(c.OutOrStdout(), string(b))
+		return err
+	}}
 }
-func usage() error {
-	return fmt.Errorf("usage: gitform agent {start|stop|status} | register | unregister | status | logs | events [--follow] | validate")
-}
-func start() error {
-	if _, e := agent.Send(agent.Request{Action: "ping"}); e == nil {
+
+func start(ctx context.Context) error {
+	if _, err := agent.Send(agent.Request{Action: "ping"}); err == nil {
 		return nil
 	}
-	sock, _, e := agent.Paths()
-	if e != nil {
-		return e
+	sock, _, err := agent.Paths()
+	if err != nil {
+		return err
 	}
 	logPath := filepath.Join(filepath.Dir(sock), "agent.log")
-	f, e := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
-	if e != nil {
-		return e
+	f, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
 	}
-	defer f.Close()
-	exe, e := os.Executable()
-	if e != nil {
-		return e
+	defer func() { _ = f.Close() }()
+	exe, err := os.Executable()
+	if err != nil {
+		return err
 	}
 	cmd := exec.Command(exe, "agent", "serve")
 	cmd.Stdin = nil
 	cmd.Stdout = f
 	cmd.Stderr = f
-	if e = cmd.Start(); e != nil {
-		return e
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err = cmd.Start(); err != nil {
+		return err
 	}
-	_ = cmd.Process.Release()
-	for i := 0; i < 50; i++ {
-		if _, e = agent.Send(agent.Request{Action: "ping"}); e == nil {
-			return nil
-		}
-		time.Sleep(100 * time.Millisecond)
+	if err = cmd.Process.Release(); err != nil {
+		return err
 	}
-	return fmt.Errorf("agent failed to start; inspect gitform logs")
-}
-func startIfNeeded() error {
-	if _, e := agent.Send(agent.Request{Action: "ping"}); e == nil {
-		return nil
-	}
-	return start()
-}
-func validate() error {
-	r, e := gitx.Open(".")
-	if e != nil {
-		return e
-	}
-	ps, e := plan.Discover(r.Root)
-	if e != nil {
-		return e
-	}
-	if len(ps) == 0 {
-		fmt.Println("No declarations found in .gitform/")
-		return nil
-	}
-	for _, p := range ps {
-		if e := r.ValidateBranch(p.Branch); e != nil {
-			return fmt.Errorf("%s: %w", p.Path, e)
-		}
-		fmt.Printf("valid: %s (%s, %d commits)\n", p.Path, p.Branch, len(p.Commits))
-	}
-	return nil
-}
-func events(args []string) error {
-	follow := false
-	after := int64(0)
-	for i := 0; i < len(args); i++ {
-		if args[i] == "--follow" {
-			follow = true
-		} else if args[i] == "--after" && i+1 < len(args) {
-			i++
-			n, e := strconv.ParseInt(args[i], 10, 64)
-			if e != nil {
-				return e
-			}
-			after = n
-		} else {
-			return usage()
-		}
-	}
-	r, e := gitx.Open(".")
-	if e != nil {
-		return e
-	}
-	db, e := store.Open()
-	if e != nil {
-		return e
-	}
-	defer db.Close()
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	deadline := time.NewTimer(5 * time.Second)
+	defer deadline.Stop()
 	for {
-		lines, e := db.Events(r.Root, after)
-		if e != nil {
-			return e
-		}
-		for _, line := range lines {
-			fmt.Println(line)
-			fields := strings.Fields(line)
-			if len(fields) > 0 {
-				if n, e := strconv.ParseInt(fields[0], 10, 64); e == nil {
-					after = n
-				}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-deadline.C:
+			return fmt.Errorf("agent failed to start; inspect gitform logs")
+		case <-ticker.C:
+			if _, err = agent.Send(agent.Request{Action: "ping"}); err == nil {
+				return nil
 			}
 		}
-		if !follow {
-			return nil
-		}
-		time.Sleep(time.Second)
 	}
 }

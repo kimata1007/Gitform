@@ -3,6 +3,7 @@ package gitx
 import (
 	"bytes"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -42,11 +43,16 @@ func Open(path string) (*Repo, error) {
 }
 func (r *Repo) Run(args ...string) ([]byte, error) { return run(r.Root, nil, args...) }
 func (r *Repo) Ref(branch string) (string, bool, error) {
-	b, e := r.Run("show-ref", "--verify", "--hash", "refs/heads/"+branch)
+	b, e := r.Run("show-ref", "--verify", "--quiet", "refs/heads/"+branch)
 	if e != nil {
-		if strings.Contains(e.Error(), "exit status 1") {
+		var exitErr *exec.ExitError
+		if errors.As(e, &exitErr) && exitErr.ExitCode() == 1 {
 			return "", false, nil
 		}
+		return "", false, e
+	}
+	b, e = r.Run("rev-parse", "--verify", "refs/heads/"+branch)
+	if e != nil {
 		return "", false, e
 	}
 	return strings.TrimSpace(string(b)), true, nil
@@ -200,7 +206,7 @@ func (r *Repo) Commit(branch, id, message string, files []string, expected strin
 		}
 		// NUL-delimited index-info records safely support unusual but valid path names.
 		input := []byte(mode + " " + blob + "\t" + name + "\x00")
-		c := exec.Command("git", "update-index", "--index-info", "-z")
+		c := exec.Command("git", "update-index", "-z", "--index-info")
 		c.Dir = r.Root
 		c.Env = append(os.Environ(), env...)
 		c.Stdin = bytes.NewReader(input)
@@ -290,7 +296,7 @@ func (r *Repo) Push(remote, branch, sha string) error {
 		return fmt.Errorf("remote %q has multiple push URLs, which Gitform does not support safely", remote)
 	}
 	// Ref is explicit and git performs a normal fast-forward update (never force).
-	_, e := run(r.Root, nil, "push", remote, "refs/heads/"+branch+":refs/heads/"+branch)
+	_, e := run(r.Root, nil, "push", remote, sha+":refs/heads/"+branch)
 	if e != nil {
 		return e
 	}

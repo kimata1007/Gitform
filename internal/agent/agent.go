@@ -465,6 +465,30 @@ func fingerprint(c plan.Commit) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 func (d *daemon) apply(r *gitx.Repo, p *plan.Plan, allowReopen bool) error {
+	// Observe the associated PR before performing any local or remote writes.
+	_, number, _, _, _, known, err := d.db.PR(r.Root, p.Branch)
+	if err != nil {
+		return err
+	}
+	if known {
+		observed, err := gh.State(r.Root, number)
+		if err != nil {
+			return err
+		}
+		if err := d.monitorPR(r.Root, p.Branch, number); err != nil {
+			return err
+		}
+		if strings.EqualFold(observed.State, "MERGED") {
+			return nil
+		}
+		if strings.EqualFold(observed.State, "CLOSED") {
+			if !allowReopen || p.PR == nil || p.PR.State == "closed" {
+				return nil
+			}
+			// Reopen the existing PR before allowing subsequent writes.
+			return d.applyPR(r, p, "", true, allowReopen)
+		}
+	}
 	if e := r.ValidateBranch(p.Branch); e != nil {
 		return e
 	}

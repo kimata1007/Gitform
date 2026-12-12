@@ -29,7 +29,7 @@ func Run(args []string) error {
 }
 
 func newRoot() *cobra.Command {
-	root := &cobra.Command{Use: "gitform", Short: "Reconcile declared Git operations safely", SilenceUsage: true, SilenceErrors: true}
+	root := &cobra.Command{Use: "gitform", Short: "Declared Git operations safely", SilenceUsage: true, SilenceErrors: true}
 	root.Version = Version
 	root.AddCommand(agentCommand(), registerCommand(), unregisterCommand(), validateCommand(), statusCommand(), eventsCommand(), logsCommand())
 	return root

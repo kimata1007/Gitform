@@ -15,8 +15,8 @@ func TestRouter(t *testing.T) {
 		return api.Response{OK: true, Message: req.Action}
 	})
 	for _, tc := range []struct {
-		path string
-		body string
+		path   string
+		body   string
 		status int
 	}{
 		{"/api/v1/ping", "{}", http.StatusOK},
@@ -33,4 +33,3 @@ func TestRouter(t *testing.T) {
 		}
 	}
 }
-

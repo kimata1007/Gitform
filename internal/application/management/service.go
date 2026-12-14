@@ -12,18 +12,18 @@ import (
 )
 
 type Response struct {
-	OK bool
+	OK      bool
 	Message string
-	Lines []string
+	Lines   []string
 }
 
 type Service struct {
-	store application.StateStore
-	files application.Filesystem
-	git application.Git
+	store  application.StateStore
+	files  application.Filesystem
+	git    application.Git
 	engine Reconciler
-	mu sync.Mutex
-	locks map[string]*sync.Mutex
+	mu     sync.Mutex
+	locks  map[string]*sync.Mutex
 }
 
 type Reconciler interface {

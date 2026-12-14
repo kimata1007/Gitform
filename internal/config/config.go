@@ -59,4 +59,3 @@ func TLSConfig(server bool) (*tls.Config, error) {
 	}
 	return config, nil
 }
-

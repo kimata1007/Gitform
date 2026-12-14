@@ -79,12 +79,12 @@ func Serve(ctx context.Context, handler Handler) error {
 		return err
 	}
 	server := &http.Server{
-		Handler: router(handler),
-		TLSConfig: tlsConfig,
+		Handler:           router(handler),
+		TLSConfig:         tlsConfig,
 		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout: 10 * time.Second,
-		WriteTimeout: 40 * time.Second,
-		IdleTimeout: 60 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      40 * time.Second,
+		IdleTimeout:       60 * time.Second,
 	}
 	done := make(chan error, 1)
 	go func() {

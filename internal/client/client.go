@@ -18,7 +18,7 @@ import (
 )
 
 func Send(ctx context.Context, req api.Request) (api.Response, error) {
-	config, err := config.TLSConfig(false)
+	tlsConfig, err := config.TLSConfig(false)
 	if err != nil {
 		return api.Response{}, err
 	}
@@ -42,7 +42,7 @@ func Send(ctx context.Context, req api.Request) (api.Response, error) {
 		return api.Response{}, err
 	}
 	request.Header.Set("Content-Type", "application/json")
-	transport := &http.Transport{TLSClientConfig: config}
+	transport := &http.Transport{TLSClientConfig: tlsConfig}
 	defer transport.CloseIdleConnections()
 	client := &http.Client{
 		Transport: transport,
@@ -65,4 +65,3 @@ func Send(ctx context.Context, req api.Request) (api.Response, error) {
 	}
 	return response, nil
 }
-

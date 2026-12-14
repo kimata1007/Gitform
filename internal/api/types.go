@@ -7,8 +7,7 @@ type Request struct {
 }
 
 type Response struct {
-	OK      bool `json:"ok"`
-	Message string `json:"message,omitempty"`
+	OK      bool     `json:"ok"`
+	Message string   `json:"message,omitempty"`
 	Lines   []string `json:"lines,omitempty"`
 }
-

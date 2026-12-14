@@ -55,3 +55,7 @@ Gitform creates commits from immutable file snapshots using a temporary index an
 GitHub access uses go-github REST APIs and GraphQL only for draft state transitions. Authentication reuses `gh auth token`; tokens are not stored by Gitform. GitHub behavior is covered by HTTP mocks, but this repository has not yet run a live integration test against a dedicated GitHub repository.
 
 See [the architecture and declaration contract](docs/architecture.md), [AI agent instructions](docs/agent-instructions.md), and [the component diagrams](docs/diagrams.md).
+
+## Go formatting and linting
+
+Run `golangci-lint fmt` (v2.16.0) to apply gofumpt and gci, and `golangci-lint run` to check formatting and lint rules. CI checks both. The Auto format workflow commits formatting-only changes to same-repository PR branches without force-pushing. Fork PRs are check-only. Set the optional repository secret `FORMAT_PUSH_TOKEN` to a narrowly scoped bot token with contents write access if automatic commits must trigger fresh PR checks; the default GitHub token does not trigger another workflow run. The auto-format job verifies lint, vet and race tests after formatting. No automatic semantic lint fixes are applied.

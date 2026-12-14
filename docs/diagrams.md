@@ -1,6 +1,6 @@
 # Gitform アーキテクチャ図
 
-[architecture.md](architecture.md) の目標設計を示す。C4図は論理構成であり、実装済みの機能を表すものではない。矢印は原則として操作・通信・依存の方向を示す。
+[architecture.md](architecture.md) に記載した同一プロセスの実装構成と主要な処理順を示す。ComponentはAgent内の論理モジュールであり、独立したサービスではない。ライブGitHub統合試験は未実施。矢印は原則として操作・通信・依存の方向を示す。
 
 ## C4 Level 1: System Context
 
@@ -193,7 +193,7 @@ sequenceDiagram
     end
 ```
 
-AIは対象ファイルの完成後にreadyを宣言する。Snapshot取得時の再検証は完全な複数ファイルの原子的Snapshotを保証しない。通常IndexとWorking Treeは書き換えず、初期方式は作業ブランチと管理ブランチの分離とする。
+AIは対象ファイルの完成後にreadyを宣言する。Snapshot取得時の再検証は完全な複数ファイルの原子的Snapshotを保証しない。通常IndexとWorking Treeは書き換えず、Gitform管理ブランチがどのWorktreeでもcheckout中なら更新を拒否する。
 
 ## シーケンス: 順次Commit・Push・PR
 
@@ -204,6 +204,14 @@ sequenceDiagram
     participant G as Local Git
     participant GH as GitHub
     A->>D: 宣言IDと実行済みSHAを取得
+    opt 保存済みPRがある
+        A->>GH: 保存済みPR IDの状態を取得
+        alt PRがClosedまたはMerged
+            A->>A: Commit・Pushを停止
+        else PRがOpen
+            A->>A: Reconciliationを続行
+        end
+    end
     A->>G: Gitの実状態を照合
     loop 宣言順のコミット
         alt readyかつ未実行

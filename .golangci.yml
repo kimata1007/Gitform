@@ -1,0 +1,15 @@
+version: "2"
+
+formatters:
+  enable:
+    - gofumpt
+    - goimports
+  settings:
+    goimports:
+      local-prefixes:
+        - github.com/kimata1007/gitform
+
+linters:
+  default: standard
+  enable:
+    - gocritic

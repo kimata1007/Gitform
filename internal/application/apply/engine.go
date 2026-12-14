@@ -230,6 +230,7 @@ func (e *Engine) PullRequestState(ctx context.Context, repoPath string, repoID d
 func (e *Engine) recordEvent(ctx context.Context, event domain.Event) error {
 	return e.Store.AppendEvent(ctx, event)
 }
+
 func (e *Engine) prEvent(ctx context.Context, repo string, branch domain.Branch, pr domain.PullRequestRecord) error {
 	return e.recordEvent(ctx, domain.Event{Repository: repo, Branch: branch, Kind: domain.EventPullRequest, PullRequestID: pr.ID, PullRequestNumber: pr.Number, CommitSHA: pr.HeadSHA, Payload: fmt.Sprintf("state=%s draft=%t", pr.State, pr.IsDraft)})
 }

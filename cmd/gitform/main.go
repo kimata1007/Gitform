@@ -2,8 +2,9 @@ package main
 
 import (
 	"fmt"
-	"github.com/kimata1007/gitform/internal/cli"
 	"os"
+
+	"github.com/kimata1007/gitform/internal/cli"
 )
 
 func main() {

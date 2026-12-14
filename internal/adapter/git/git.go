@@ -15,8 +15,10 @@ import (
 	"github.com/kimata1007/gitform/internal/domain"
 )
 
-var ErrRefNotFound = errors.New("git ref not found")
-var ErrRefConflict = errors.New("git ref changed concurrently")
+var (
+	ErrRefNotFound = errors.New("git ref not found")
+	ErrRefConflict = errors.New("git ref changed concurrently")
+)
 
 type CommandError struct {
 	ExitCode int
@@ -76,6 +78,7 @@ func (r Repo) RemoteURL(ctx context.Context, remote string) (string, error) {
 	}
 	return strings.TrimSpace(string(b)), nil
 }
+
 func (r Repo) ExcludePath(ctx context.Context) (string, error) {
 	b, err := run(ctx, r.Root, nil, nil, "rev-parse", "--git-path", "info/exclude")
 	if err != nil {
@@ -87,10 +90,12 @@ func (r Repo) ExcludePath(ctx context.Context) (string, error) {
 	}
 	return p, nil
 }
+
 func (r Repo) IndexTracksPlanDirectory(ctx context.Context) (bool, error) {
 	b, err := run(ctx, r.Root, nil, nil, "ls-files", "--", ".gitform")
 	return strings.TrimSpace(string(b)) != "", err
 }
+
 func (r Repo) PlanDirectoryTracked(ctx context.Context, branch domain.Branch) (bool, error) {
 	ref, ok, err := r.Ref(ctx, branch)
 	if err != nil {
@@ -109,6 +114,7 @@ func (r Repo) PlanDirectoryTracked(ctx context.Context, branch domain.Branch) (b
 	}
 	return strings.TrimSpace(string(b)) != "", nil
 }
+
 func run(ctx context.Context, dir string, env []string, input []byte, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
@@ -130,6 +136,7 @@ func run(ctx context.Context, dir string, env []string, input []byte, args ...st
 	}
 	return stdout.Bytes(), nil
 }
+
 func redact(s string) string {
 	fields := strings.Fields(s)
 	for i, v := range fields {
@@ -142,13 +149,16 @@ func redact(s string) string {
 	}
 	return strings.Join(fields, " ")
 }
+
 func (r Repo) Command(ctx context.Context, args ...string) ([]byte, error) {
 	return run(ctx, r.Root, nil, nil, args...)
 }
+
 func (r Repo) ValidateBranch(ctx context.Context, branch domain.Branch) error {
 	_, err := run(ctx, r.Root, nil, nil, "check-ref-format", "--branch", string(branch))
 	return err
 }
+
 func (r Repo) Ref(ctx context.Context, branch domain.Branch) (domain.CommitSHA, bool, error) {
 	fullRef := "refs/heads/" + string(branch)
 	b, err := run(ctx, r.Root, nil, nil, "for-each-ref", "--format=%(refname)%00%(objectname)", "--", fullRef)
@@ -193,6 +203,7 @@ func validObjectID(value string) bool {
 	}
 	return true
 }
+
 func (r Repo) CheckedOut(ctx context.Context, branch domain.Branch) (bool, error) {
 	b, err := run(ctx, r.Root, nil, nil, "worktree", "list", "--porcelain")
 	if err != nil {
@@ -206,6 +217,7 @@ func (r Repo) CheckedOut(ctx context.Context, branch domain.Branch) (bool, error
 	}
 	return false, nil
 }
+
 func (r Repo) IsAncestor(ctx context.Context, ancestor, descendant domain.CommitSHA) (bool, error) {
 	_, err := run(ctx, r.Root, nil, nil, "merge-base", "--is-ancestor", string(ancestor), string(descendant))
 	if err == nil {
@@ -217,6 +229,7 @@ func (r Repo) IsAncestor(ctx context.Context, ancestor, descendant domain.Commit
 	}
 	return false, err
 }
+
 func (r Repo) RemoteSHA(ctx context.Context, remote string, branch domain.Branch) (domain.CommitSHA, bool, error) {
 	urls, err := run(ctx, r.Root, nil, nil, "remote", "get-url", "--push", "--all", remote)
 	if err != nil {
@@ -239,6 +252,7 @@ func (r Repo) RemoteSHA(ctx context.Context, remote string, branch domain.Branch
 	}
 	return domain.CommitSHA(fields[0]), true, nil
 }
+
 func (r Repo) Push(ctx context.Context, remote string, branch domain.Branch, sha domain.CommitSHA) error {
 	if strings.HasPrefix(remote, "-") || strings.ContainsAny(remote, "\r\n\x00") {
 		return fmt.Errorf("invalid remote name")
@@ -263,6 +277,7 @@ func (r Repo) Push(ctx context.Context, remote string, branch domain.Branch, sha
 	}
 	return nil
 }
+
 func (r Repo) CreateCommit(ctx context.Context, branch domain.Branch, message string, snapshot domain.Snapshot, expected domain.CommitSHA, hasExpected bool) (domain.DraftCommit, error) {
 	if err := r.ValidateBranch(ctx, branch); err != nil {
 		return domain.DraftCommit{}, err
@@ -359,6 +374,7 @@ func (r Repo) CreateCommit(ctx context.Context, branch domain.Branch, message st
 	sha := domain.CommitSHA(strings.TrimSpace(string(shaBytes)))
 	return domain.DraftCommit{SHA: sha, Tree: tree, Parent: parent, ExpectedOld: expected, HadOldRef: hasExpected}, nil
 }
+
 func (r Repo) UpdateRef(ctx context.Context, branch domain.Branch, draft domain.DraftCommit) error {
 	old := string(draft.ExpectedOld)
 	if !draft.HadOldRef {
@@ -382,6 +398,7 @@ func (r Repo) UpdateRef(ctx context.Context, branch domain.Branch, draft domain.
 	}
 	return nil
 }
+
 func (r Repo) checkHooks(ctx context.Context) error {
 	hookDir := ""
 	if b, err := run(ctx, r.Root, nil, nil, "config", "--path", "--get", "core.hooksPath"); err == nil {
@@ -406,7 +423,7 @@ func (r Repo) checkHooks(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		if info.Mode().IsRegular() && info.Mode().Perm()&0111 != 0 {
+		if info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0 {
 			return fmt.Errorf("git hook %s is enabled and cannot run safely with the isolated snapshot", name)
 		}
 	}

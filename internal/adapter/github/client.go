@@ -16,6 +16,7 @@ import (
 	"time"
 
 	gh "github.com/google/go-github/v93/github"
+
 	"github.com/kimata1007/gitform/internal/application"
 	"github.com/kimata1007/gitform/internal/domain"
 )
@@ -256,9 +257,11 @@ func (c *Client) SetDraft(ctx context.Context, id domain.RepositoryID, current d
 func (c *Client) ClosePullRequest(ctx context.Context, id domain.RepositoryID, current domain.PullRequestRecord) error {
 	return c.setState(ctx, id, current, "closed")
 }
+
 func (c *Client) ReopenPullRequest(ctx context.Context, id domain.RepositoryID, current domain.PullRequestRecord) error {
 	return c.setState(ctx, id, current, "open")
 }
+
 func (c *Client) setState(ctx context.Context, id domain.RepositoryID, current domain.PullRequestRecord, state string) error {
 	k, err := c.key(id)
 	if err != nil {
@@ -359,6 +362,7 @@ func idFor(pr *gh.PullRequest) domain.PullRequestID {
 	}
 	return domain.PullRequestID(strconv.FormatInt(pr.GetID(), 10))
 }
+
 func record(repoID domain.RepositoryID, pr *gh.PullRequest) domain.PullRequestRecord {
 	record := domain.PullRequestRecord{RepositoryID: repoID, ID: idFor(pr), Number: pr.GetNumber(), State: strings.ToLower(pr.GetState()), IsDraft: pr.GetDraft(), Title: pr.GetTitle(), Body: pr.GetBody(), Head: domain.Branch(pr.GetHead().GetRef()), Base: domain.Branch(pr.GetBase().GetRef()), HeadSHA: domain.CommitSHA(pr.GetHead().GetSHA())}
 	if pr.GetMerged() {

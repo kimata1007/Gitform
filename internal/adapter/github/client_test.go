@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	gh "github.com/google/go-github/v93/github"
+
 	"github.com/kimata1007/gitform/internal/domain"
 )
 
@@ -173,6 +174,7 @@ func TestRepositoryIDPreservesTypedRateLimitError(t *testing.T) {
 		t.Fatalf("RepositoryID() error=%T %v, want *RateLimitError", err, err)
 	}
 }
+
 func mapPR(number, headRepoID int, owner, head, base, state string) map[string]any {
 	return map[string]any{"id": number, "node_id": "PR_node" + strconv.Itoa(number), "number": number, "state": state, "title": "title", "body": "body", "draft": false, "head": map[string]any{"ref": head, "sha": "headsha", "repo": map[string]any{"id": headRepoID, "name": "demo", "owner": map[string]any{"login": owner}}}, "base": map[string]any{"ref": base, "repo": map[string]any{"id": 42, "name": "demo", "owner": map[string]any{"login": "acme"}}}}
 }

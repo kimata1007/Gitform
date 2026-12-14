@@ -1,8 +1,9 @@
 package reconcile
 
 import (
-	"github.com/kimata1007/gitform/internal/domain"
 	"testing"
+
+	"github.com/kimata1007/gitform/internal/domain"
 )
 
 func TestDecideCommitOrderAndPending(t *testing.T) {

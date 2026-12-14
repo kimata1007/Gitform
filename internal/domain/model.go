@@ -11,12 +11,14 @@ import (
 	"time"
 )
 
-type CommitID string
-type CommitSHA string
-type TreeSHA string
-type RepositoryID string
-type PullRequestID string
-type Branch string
+type (
+	CommitID      string
+	CommitSHA     string
+	TreeSHA       string
+	RepositoryID  string
+	PullRequestID string
+	Branch        string
+)
 
 type CommitState string
 

@@ -95,6 +95,7 @@ func (r *e2eGitRepository) Push(ctx context.Context, remote string, branch domai
 func (g *e2eGitHub) RepositoryID(context.Context, string) (domain.RepositoryID, error) {
 	return g.requestID, nil
 }
+
 func (g *e2eGitHub) FindPullRequests(_ context.Context, id domain.RepositoryID, head, base domain.Branch) ([]domain.PullRequestRecord, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -104,6 +105,7 @@ func (g *e2eGitHub) FindPullRequests(_ context.Context, id domain.RepositoryID, 
 	}
 	return []domain.PullRequestRecord{*g.pr}, nil
 }
+
 func (g *e2eGitHub) GetPullRequest(_ context.Context, id domain.RepositoryID, prID domain.PullRequestID, _ int) (domain.PullRequestRecord, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -112,6 +114,7 @@ func (g *e2eGitHub) GetPullRequest(_ context.Context, id domain.RepositoryID, pr
 	}
 	return *g.pr, nil
 }
+
 func (g *e2eGitHub) CreatePullRequest(_ context.Context, id domain.RepositoryID, head, base domain.Branch, title, body string, draft bool) (domain.PullRequestRecord, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -124,6 +127,7 @@ func (g *e2eGitHub) CreatePullRequest(_ context.Context, id domain.RepositoryID,
 	}
 	return *g.pr, nil
 }
+
 func (g *e2eGitHub) UpdatePullRequest(_ context.Context, _ domain.RepositoryID, current domain.PullRequestRecord, title, body string) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -131,6 +135,7 @@ func (g *e2eGitHub) UpdatePullRequest(_ context.Context, _ domain.RepositoryID, 
 	g.pr = &current
 	return nil
 }
+
 func (g *e2eGitHub) SetDraft(_ context.Context, _ domain.RepositoryID, current domain.PullRequestRecord, draft bool) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -138,6 +143,7 @@ func (g *e2eGitHub) SetDraft(_ context.Context, _ domain.RepositoryID, current d
 	g.pr = &current
 	return nil
 }
+
 func (g *e2eGitHub) ClosePullRequest(_ context.Context, _ domain.RepositoryID, current domain.PullRequestRecord) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -145,6 +151,7 @@ func (g *e2eGitHub) ClosePullRequest(_ context.Context, _ domain.RepositoryID, c
 	g.pr = &current
 	return nil
 }
+
 func (g *e2eGitHub) ReopenPullRequest(_ context.Context, _ domain.RepositoryID, current domain.PullRequestRecord) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -152,6 +159,7 @@ func (g *e2eGitHub) ReopenPullRequest(_ context.Context, _ domain.RepositoryID, 
 	g.pr = &current
 	return nil
 }
+
 func (*e2eGitHub) ObservePullRequest(context.Context, domain.RepositoryID, domain.PullRequestRecord) ([]domain.Event, error) {
 	return nil, nil
 }
@@ -165,22 +173,22 @@ func TestCommitPushAndPRReconcileIsIdempotent(t *testing.T) {
 	runGit(t, root, "init", "--quiet", "--initial-branch=main", repoPath)
 	runGit(t, repoPath, "config", "user.name", "Gitform test")
 	runGit(t, repoPath, "config", "user.email", "gitform-test@example.invalid")
-	if err := os.WriteFile(filepath.Join(repoPath, "base.txt"), []byte("base\n"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(repoPath, "base.txt"), []byte("base\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	runGit(t, repoPath, "add", "base.txt")
 	runGit(t, repoPath, "commit", "--quiet", "-m", "base")
 	runGit(t, repoPath, "remote", "add", "origin", remotePath)
 	runGit(t, repoPath, "push", "--quiet", "origin", "main")
-	if err := os.WriteFile(filepath.Join(repoPath, "new.txt"), []byte("managed\n"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(repoPath, "new.txt"), []byte("managed\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	planDir := filepath.Join(repoPath, ".gitform")
-	if err := os.Mkdir(planDir, 0700); err != nil {
+	if err := os.Mkdir(planDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	plan := "version: 1\nbranch: feature/e2e\ncommits:\n  - id: add-managed-file\n    state: ready\n    message: 'feat: add managed file'\n    files:\n      - new.txt\npush:\n  state: ready\n  remote: origin\npr:\n  state: open\n  title: E2E pull request\n  base: main\n  body: Created by the integration test.\n"
-	if err := os.WriteFile(filepath.Join(planDir, "feature.yaml"), []byte(plan), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(planDir, "feature.yaml"), []byte(plan), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	store, err := sqlite.Open(ctx, filepath.Join(root, "state.db"))
@@ -236,7 +244,7 @@ func TestCommitPushAndPRReconcileIsIdempotent(t *testing.T) {
 	github.pr.State = "closed" // A human closes the PR outside Gitform.
 	github.mu.Unlock()
 	plan = strings.Replace(plan, "state: open\n  title: E2E pull request", "state: closed\n  title: E2E pull request", 1)
-	if err = os.WriteFile(filepath.Join(planDir, "feature.yaml"), []byte(plan), 0600); err != nil {
+	if err = os.WriteFile(filepath.Join(planDir, "feature.yaml"), []byte(plan), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err = service.ReconcileRepository(ctx, repoPath); err != nil {
@@ -245,10 +253,10 @@ func TestCommitPushAndPRReconcileIsIdempotent(t *testing.T) {
 	secondPlan := "  - id: add-second-managed-file\n    state: ready\n    message: 'feat: add second managed file'\n    files:\n      - second.txt\n"
 	plan = strings.Replace(plan, "state: closed\n  title: E2E pull request", "state: open\n  title: E2E pull request", 1)
 	plan = strings.Replace(plan, "      - new.txt\npush:", "      - new.txt\n"+secondPlan+"push:", 1)
-	if err = os.WriteFile(filepath.Join(repoPath, "second.txt"), []byte("second managed\n"), 0600); err != nil {
+	if err = os.WriteFile(filepath.Join(repoPath, "second.txt"), []byte("second managed\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err = os.WriteFile(filepath.Join(planDir, "feature.yaml"), []byte(plan), 0600); err != nil {
+	if err = os.WriteFile(filepath.Join(planDir, "feature.yaml"), []byte(plan), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	beforeStatus := runGit(t, repoPath, "status", "--porcelain", "--untracked-files=all")

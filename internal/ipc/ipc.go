@@ -33,10 +33,10 @@ func Paths() (string, string, error) {
 		return "", "", err
 	}
 	dir := filepath.Join(base, "gitform")
-	if err = os.MkdirAll(dir, 0700); err != nil {
+	if err = os.MkdirAll(dir, 0o700); err != nil {
 		return "", "", err
 	}
-	if err = os.Chmod(dir, 0700); err != nil {
+	if err = os.Chmod(dir, 0o700); err != nil {
 		return "", "", err
 	}
 	return filepath.Join(dir, "agent.sock"), filepath.Join(dir, "agent.pid"), nil
@@ -75,7 +75,7 @@ func Serve(ctx context.Context, handler Handler) error {
 		return err
 	}
 	lockPath := filepath.Join(filepath.Dir(sock), "agent.lock")
-	lock, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0600)
+	lock, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return err
 	}
@@ -91,13 +91,13 @@ func Serve(ctx context.Context, handler Handler) error {
 	if err != nil {
 		return err
 	}
-	if err = os.Chmod(sock, 0600); err != nil {
+	if err = os.Chmod(sock, 0o600); err != nil {
 		_ = listener.Close()
 		_ = os.Remove(sock)
 		return err
 	}
 	defer func() { _ = os.Remove(sock) }()
-	if err = os.WriteFile(pid, []byte(strconv.Itoa(os.Getpid())), 0600); err != nil {
+	if err = os.WriteFile(pid, []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil {
 		_ = listener.Close()
 		return err
 	}

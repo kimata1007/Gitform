@@ -21,6 +21,7 @@ func gitTestRun(t *testing.T, dir string, args ...string) string {
 	}
 	return strings.TrimSpace(string(out))
 }
+
 func initGitRepo(t *testing.T, empty bool) string {
 	t.Helper()
 	root := t.TempDir()
@@ -28,7 +29,7 @@ func initGitRepo(t *testing.T, empty bool) string {
 	gitTestRun(t, root, "config", "user.name", "Gitform Test")
 	gitTestRun(t, root, "config", "user.email", "test@example.invalid")
 	if !empty {
-		if err := os.WriteFile(filepath.Join(root, "base.txt"), []byte("base\n"), 0600); err != nil {
+		if err := os.WriteFile(filepath.Join(root, "base.txt"), []byte("base\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		gitTestRun(t, root, "add", "base.txt")
@@ -44,11 +45,11 @@ func TestCreateCommitPreservesWorktreeAndIndex(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = os.WriteFile(filepath.Join(root, "staged.txt"), []byte("staged\n"), 0600); err != nil {
+	if err = os.WriteFile(filepath.Join(root, "staged.txt"), []byte("staged\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	gitTestRun(t, root, "add", "staged.txt")
-	if err = os.WriteFile(filepath.Join(root, "base.txt"), []byte("worktree edit\n"), 0600); err != nil {
+	if err = os.WriteFile(filepath.Join(root, "base.txt"), []byte("worktree edit\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	indexBefore := gitTestRun(t, root, "diff", "--cached", "--binary")

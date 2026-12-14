@@ -13,11 +13,11 @@ import (
 func writePlan(t *testing.T, root, body string) string {
 	t.Helper()
 	dir := filepath.Join(root, ".gitform")
-	if err := os.MkdirAll(dir, 0700); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	path := filepath.Join(dir, "feature.yaml")
-	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return path
@@ -40,7 +40,7 @@ func TestLoadRejectsUnknownFieldsAndMultipleDocuments(t *testing.T) {
 func TestSnapshotDetectsFileAndDeclarationMutation(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
-	if err := os.WriteFile(filepath.Join(root, "README.md"), []byte("one\n"), 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "README.md"), []byte("one\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	path := writePlan(t, root, validYAML)
@@ -52,16 +52,16 @@ func TestSnapshotDetectsFileAndDeclarationMutation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = os.WriteFile(filepath.Join(root, "README.md"), []byte("two\n"), 0644); err != nil {
+	if err = os.WriteFile(filepath.Join(root, "README.md"), []byte("two\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err = VerifySnapshot(ctx, root, doc, snapshot); !errors.Is(err, ErrSnapshotChanged) {
 		t.Fatalf("VerifySnapshot after file mutation=%v", err)
 	}
-	if err = os.WriteFile(filepath.Join(root, "README.md"), []byte("one\n"), 0644); err != nil {
+	if err = os.WriteFile(filepath.Join(root, "README.md"), []byte("one\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err = os.WriteFile(path, []byte(validYAML+"# changed\n"), 0600); err != nil {
+	if err = os.WriteFile(path, []byte(validYAML+"# changed\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err = VerifySnapshot(ctx, root, doc, snapshot); !errors.Is(err, ErrSnapshotChanged) {
@@ -75,7 +75,7 @@ func TestSnapshotRejectsSymlinkComponents(t *testing.T) {
 		t.Run(map[bool]string{false: "leaf", true: "parent"}[parent], func(t *testing.T) {
 			root := t.TempDir()
 			outside := filepath.Join(t.TempDir(), "outside.txt")
-			if err := os.WriteFile(outside, []byte("secret"), 0600); err != nil {
+			if err := os.WriteFile(outside, []byte("secret"), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			name := "README.md"

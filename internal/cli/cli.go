@@ -12,13 +12,16 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/spf13/cobra"
+
 	"github.com/kimata1007/gitform/internal/agent"
 	"github.com/kimata1007/gitform/internal/domain"
-	"github.com/spf13/cobra"
 )
 
-var Version = "dev"
-var sendRequest = agent.SendContext
+var (
+	Version     = "dev"
+	sendRequest = agent.SendContext
+)
 
 func Run(args []string) error {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -54,6 +57,7 @@ func agentCommand() *cobra.Command {
 	}})
 	return cmd
 }
+
 func registerCommand() *cobra.Command {
 	return &cobra.Command{Use: "register", Short: "Register the current Git repository", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
 		if err := start(c.Context()); err != nil {
@@ -66,6 +70,7 @@ func registerCommand() *cobra.Command {
 		return err
 	}}
 }
+
 func unregisterCommand() *cobra.Command {
 	return &cobra.Command{Use: "unregister", Short: "Stop managing the current Git repository", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
 		res, err := sendRequest(c.Context(), agent.Request{Action: "unregister", Path: "."})
@@ -75,6 +80,7 @@ func unregisterCommand() *cobra.Command {
 		return err
 	}}
 }
+
 func validateCommand() *cobra.Command {
 	return &cobra.Command{Use: "validate", Short: "Validate declarations in the current repository", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
 		res, err := sendRequest(c.Context(), agent.Request{Action: "validate", Path: "."})
@@ -88,6 +94,7 @@ func validateCommand() *cobra.Command {
 		return err
 	}}
 }
+
 func statusCommand() *cobra.Command {
 	var asJSON bool
 	cmd := &cobra.Command{Use: "status", Short: "Show reconciled repository state", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
@@ -133,6 +140,7 @@ func statusCommand() *cobra.Command {
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print machine-readable JSON")
 	return cmd
 }
+
 func eventsCommand() *cobra.Command {
 	var follow bool
 	var asJSON bool
@@ -180,6 +188,7 @@ func eventsCommand() *cobra.Command {
 	cmd.Flags().BoolVar(&asJSON, "json", false, "validate and print structured JSON Lines")
 	return cmd
 }
+
 func logsCommand() *cobra.Command {
 	return &cobra.Command{Use: "logs", Short: "Print agent logs", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
 		res, err := sendRequest(c.Context(), agent.Request{Action: "logs"})
@@ -212,7 +221,7 @@ func start(ctx context.Context) error {
 		return err
 	}
 	logPath := filepath.Join(filepath.Dir(sock), "agent.log")
-	f, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+	f, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}

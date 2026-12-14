@@ -23,7 +23,7 @@ func TestAgentStartsAndStopsThroughIPC(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(config, ".config"))
 	bin := t.TempDir()
 	gh := filepath.Join(bin, "gh")
-	if err := os.WriteFile(gh, []byte("#!/bin/sh\nexit 1\n"), 0700); err != nil {
+	if err := os.WriteFile(gh, []byte("#!/bin/sh\nexit 1\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))

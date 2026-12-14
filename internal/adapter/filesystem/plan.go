@@ -14,11 +14,11 @@ import (
 	"slices"
 	"strings"
 
+	"go.yaml.in/yaml/v3"
 	"golang.org/x/sys/unix"
 
 	"github.com/kimata1007/gitform/internal/application"
 	"github.com/kimata1007/gitform/internal/domain"
-	"go.yaml.in/yaml/v3"
 )
 
 type yamlCommit struct {
@@ -258,7 +258,7 @@ func Snapshot(ctx context.Context, l LoadedPlan, root string, commit domain.Comm
 		file.Content = data
 		file.Exists = true
 		file.Mode = "100644"
-		if mode.Perm()&0111 != 0 {
+		if mode.Perm()&0o111 != 0 {
 			file.Mode = "100755"
 		}
 		file.SHA256 = sha256.Sum256(data)
@@ -307,7 +307,7 @@ func VerifySnapshot(ctx context.Context, root string, loaded LoadedPlan, snapsho
 			return ErrSnapshotChanged
 		}
 		gitMode := "100644"
-		if mode.Perm()&0111 != 0 {
+		if mode.Perm()&0o111 != 0 {
 			gitMode = "100755"
 		}
 		if !file.Exists || gitMode != file.Mode || sha256.Sum256(data) != file.SHA256 || !bytes.Equal(data, file.Content) {

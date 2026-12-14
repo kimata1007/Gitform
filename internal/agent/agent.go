@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/fsnotify/fsnotify"
+
 	"github.com/kimata1007/gitform/internal/adapter/filesystem"
 	gitadapter "github.com/kimata1007/gitform/internal/adapter/git"
 	ghadapter "github.com/kimata1007/gitform/internal/adapter/github"
@@ -26,8 +27,10 @@ import (
 	"github.com/kimata1007/gitform/internal/ipc"
 )
 
-type Request = ipc.Request
-type Response = ipc.Response
+type (
+	Request  = ipc.Request
+	Response = ipc.Response
+)
 
 type daemon struct {
 	store  *sqlite.Store
@@ -87,6 +90,7 @@ func (d *daemon) lock(key string) *sync.Mutex {
 	}
 	return d.locks[key]
 }
+
 func (d *daemon) dispatch(parent context.Context, q Request) Response {
 	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
 	defer cancel()
@@ -120,6 +124,7 @@ func (d *daemon) dispatch(parent context.Context, q Request) Response {
 		return fail(fmt.Errorf("unknown agent action %q", q.Action))
 	}
 }
+
 func (d *daemon) register(ctx context.Context, path string) Response {
 	if path == "" {
 		path = "."
@@ -147,6 +152,7 @@ func (d *daemon) register(ctx context.Context, path string) Response {
 	}
 	return Response{OK: true, Message: "registered " + repo.RootPath()}
 }
+
 func (d *daemon) unregister(ctx context.Context, path string) Response {
 	if path == "" {
 		path = "."
@@ -163,6 +169,7 @@ func (d *daemon) unregister(ctx context.Context, path string) Response {
 	}
 	return Response{OK: true, Message: "unregistered " + repo.RootPath()}
 }
+
 func (d *daemon) validate(ctx context.Context, path string) Response {
 	if path == "" {
 		path = "."
@@ -192,6 +199,7 @@ func (d *daemon) validate(ctx context.Context, path string) Response {
 	}
 	return Response{OK: true, Lines: lines}
 }
+
 func (d *daemon) status(ctx context.Context, path string) Response {
 	if path == "" {
 		path = "."
@@ -286,6 +294,7 @@ func (d *daemon) status(ctx context.Context, path string) Response {
 	}
 	return Response{OK: true, Lines: []string{string(b)}}
 }
+
 func (d *daemon) events(ctx context.Context, path string, after int64) Response {
 	if path == "" {
 		path = "."
@@ -308,6 +317,7 @@ func (d *daemon) events(ctx context.Context, path string, after int64) Response 
 	}
 	return Response{OK: true, Lines: lines}
 }
+
 func (d *daemon) watch(ctx context.Context) {
 	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()

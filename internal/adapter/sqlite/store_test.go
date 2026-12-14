@@ -22,7 +22,7 @@ func TestOpenMigratesPrivateDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Mode().Perm() != 0600 {
+	if info.Mode().Perm() != 0o600 {
 		t.Fatalf("database mode=%o, want 600", info.Mode().Perm())
 	}
 	var version int

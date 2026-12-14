@@ -10,9 +10,10 @@ import (
 	"path/filepath"
 	"time"
 
+	_ "modernc.org/sqlite"
+
 	"github.com/kimata1007/gitform/internal/application"
 	"github.com/kimata1007/gitform/internal/domain"
-	_ "modernc.org/sqlite"
 )
 
 const currentSchemaVersion = 2
@@ -20,10 +21,10 @@ const currentSchemaVersion = 2
 type Store struct{ db *sql.DB }
 
 func Open(ctx context.Context, path string) (*Store, error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, err
 	}
-	if err := os.Chmod(filepath.Dir(path), 0700); err != nil {
+	if err := os.Chmod(filepath.Dir(path), 0o700); err != nil {
 		return nil, err
 	}
 	db, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)")
@@ -36,12 +37,13 @@ func Open(ctx context.Context, path string) (*Store, error) {
 		_ = db.Close()
 		return nil, err
 	}
-	if err = os.Chmod(path, 0600); err != nil {
+	if err = os.Chmod(path, 0o600); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
 	return s, nil
 }
+
 func OpenUserStore(ctx context.Context) (*Store, error) {
 	base, err := os.UserConfigDir()
 	if err != nil {
@@ -188,14 +190,17 @@ func (s *Store) Repositories(ctx context.Context) ([]domain.Repository, error) {
 	}
 	return out, rows.Err()
 }
+
 func (s *Store) RegisterRepository(ctx context.Context, r domain.Repository) error {
 	_, err := s.db.ExecContext(ctx, `INSERT INTO repositories(path,common_dir,github_repo_id) VALUES(?,?,?) ON CONFLICT(path) DO UPDATE SET common_dir=excluded.common_dir,github_repo_id=CASE WHEN excluded.github_repo_id='' THEN repositories.github_repo_id ELSE excluded.github_repo_id END`, r.Path, r.CommonDir, r.GitHubID)
 	return err
 }
+
 func (s *Store) UnregisterRepository(ctx context.Context, path string) error {
 	_, err := s.db.ExecContext(ctx, `DELETE FROM repositories WHERE path=?`, path)
 	return err
 }
+
 func (s *Store) PlanHash(ctx context.Context, repo string, branch domain.Branch) (string, bool, error) {
 	var value string
 	err := s.db.QueryRowContext(ctx, `SELECT hash FROM plans WHERE repo_path=? AND branch=?`, repo, branch).Scan(&value)
@@ -204,6 +209,7 @@ func (s *Store) PlanHash(ctx context.Context, repo string, branch domain.Branch)
 	}
 	return value, err == nil, err
 }
+
 func (s *Store) PlanPullRequestState(ctx context.Context, repo string, branch domain.Branch) (string, bool, error) {
 	var state string
 	err := s.db.QueryRowContext(ctx, `SELECT pr_state FROM plans WHERE repo_path=? AND branch=?`, repo, branch).Scan(&state)
@@ -212,6 +218,7 @@ func (s *Store) PlanPullRequestState(ctx context.Context, repo string, branch do
 	}
 	return state, err == nil, err
 }
+
 func (s *Store) PullRequestReopenIntent(ctx context.Context, repo string, branch domain.Branch) (bool, error) {
 	var value int
 	err := s.db.QueryRowContext(ctx, `SELECT pr_reopen_intent FROM plans WHERE repo_path=? AND branch=?`, repo, branch).Scan(&value)
@@ -220,6 +227,7 @@ func (s *Store) PullRequestReopenIntent(ctx context.Context, repo string, branch
 	}
 	return value != 0, err
 }
+
 func (s *Store) SavePlan(ctx context.Context, repo string, doc application.PlanDocument) error {
 	prState := ""
 	if doc.Plan.PullRequest != nil {
@@ -232,6 +240,7 @@ func (s *Store) SavePlan(ctx context.Context, repo string, doc application.PlanD
 	_, err := s.db.ExecContext(ctx, `INSERT INTO plans(repo_path,branch,path,hash,generation,pr_state,pr_reopen_intent) VALUES(?,?,?,?,?,?,?) ON CONFLICT(repo_path,branch) DO UPDATE SET path=excluded.path,hash=excluded.hash,generation=excluded.generation,pr_state=CASE WHEN excluded.pr_state='' THEN plans.pr_state ELSE excluded.pr_state END,pr_reopen_intent=excluded.pr_reopen_intent`, repo, doc.Plan.Branch, doc.Path, doc.Hash, doc.Hash, prState, reopenIntent)
 	return err
 }
+
 func (s *Store) Commit(ctx context.Context, repo string, branch domain.Branch, id domain.CommitID) (domain.ExecutedCommit, bool, error) {
 	var c domain.ExecutedCommit
 	var cid, sha, tree, parent string
@@ -245,6 +254,7 @@ func (s *Store) Commit(ctx context.Context, repo string, branch domain.Branch, i
 	c.Parent = domain.CommitSHA(parent)
 	return c, err == nil, err
 }
+
 func (s *Store) BranchHead(ctx context.Context, repo string, branch domain.Branch) (domain.CommitSHA, bool, error) {
 	var sha string
 	err := s.db.QueryRowContext(ctx, `SELECT commit_sha FROM commits WHERE repo_path=? AND branch=? ORDER BY rowid DESC LIMIT 1`, repo, branch).Scan(&sha)
@@ -253,6 +263,7 @@ func (s *Store) BranchHead(ctx context.Context, repo string, branch domain.Branc
 	}
 	return domain.CommitSHA(sha), err == nil, err
 }
+
 func (s *Store) BeginOperation(ctx context.Context, op domain.Operation) (int64, error) {
 	res, err := s.db.ExecContext(ctx, `INSERT INTO operations(repo_path,branch,kind,target,expected,planned,phase) VALUES(?,?,?,?,?,?,?)`, op.RepositoryPath, op.Branch, op.Kind, op.Target, op.Expected, op.Planned, domain.OperationIntent)
 	if err != nil {
@@ -260,6 +271,7 @@ func (s *Store) BeginOperation(ctx context.Context, op domain.Operation) (int64,
 	}
 	return res.LastInsertId()
 }
+
 func (s *Store) PlanOperation(ctx context.Context, id int64, planned string) error {
 	result, err := s.db.ExecContext(ctx, `UPDATE operations SET planned=?,phase=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND phase IN (?,?)`, planned, domain.OperationRunning, id, domain.OperationIntent, domain.OperationRunning)
 	if err != nil {
@@ -274,6 +286,7 @@ func (s *Store) PlanOperation(ctx context.Context, id int64, planned string) err
 	}
 	return nil
 }
+
 func (s *Store) CompleteCommit(ctx context.Context, opID int64, c domain.ExecutedCommit) error {
 	return s.transaction(ctx, func(tx *sql.Tx) error {
 		repo, branch, err := verifyOperation(ctx, tx, opID, domain.OperationCommit, string(c.ID), string(c.SHA))
@@ -293,6 +306,7 @@ func (s *Store) CompleteCommit(ctx context.Context, opID int64, c domain.Execute
 		return finishOperationTx(ctx, tx, opID)
 	})
 }
+
 func (s *Store) CompletePush(ctx context.Context, opID int64, remote string, sha domain.CommitSHA) error {
 	return s.transaction(ctx, func(tx *sql.Tx) error {
 		repo, branch, err := verifyOperation(ctx, tx, opID, domain.OperationPush, remote, string(sha))
@@ -305,6 +319,7 @@ func (s *Store) CompletePush(ctx context.Context, opID int64, remote string, sha
 		return finishOperationTx(ctx, tx, opID)
 	})
 }
+
 func (s *Store) CompletePullRequest(ctx context.Context, opID int64, p domain.PullRequestRecord) error {
 	return s.transaction(ctx, func(tx *sql.Tx) error {
 		var kind string
@@ -357,6 +372,7 @@ func verifyOperation(ctx context.Context, tx *sql.Tx, id int64, wantKind domain.
 	}
 	return repo, branch, nil
 }
+
 func finishOperationTx(ctx context.Context, tx *sql.Tx, id int64) error {
 	result, err := tx.ExecContext(ctx, `UPDATE operations SET phase=?,error='',updated_at=CURRENT_TIMESTAMP WHERE id=? AND phase IN ('intent','running','unknown')`, domain.OperationSucceeded, id)
 	if err != nil {
@@ -371,6 +387,7 @@ func finishOperationTx(ctx context.Context, tx *sql.Tx, id int64) error {
 	}
 	return nil
 }
+
 func upsertPR(ctx context.Context, tx *sql.Tx, repo string, branch domain.Branch, p domain.PullRequestRecord) error {
 	var existing string
 	err := tx.QueryRowContext(ctx, `SELECT pull_request_id FROM pull_requests WHERE repo_path=? AND branch=?`, repo, branch).Scan(&existing)
@@ -383,6 +400,7 @@ func upsertPR(ctx context.Context, tx *sql.Tx, repo string, branch domain.Branch
 	_, err = tx.ExecContext(ctx, `INSERT INTO pull_requests(repo_path,branch,repository_id,pull_request_id,number,head_repository_id,head_branch,base_branch,state,is_draft,title,body,head_sha) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(repo_path,branch) DO UPDATE SET repository_id=excluded.repository_id,pull_request_id=excluded.pull_request_id,number=excluded.number,head_repository_id=excluded.head_repository_id,head_branch=excluded.head_branch,base_branch=excluded.base_branch,state=excluded.state,is_draft=excluded.is_draft,title=excluded.title,body=excluded.body,head_sha=excluded.head_sha,updated_at=CURRENT_TIMESTAMP`, repo, branch, p.RepositoryID, p.ID, p.Number, p.HeadRepositoryID, p.Head, p.Base, p.State, p.IsDraft, p.Title, p.Body, p.HeadSHA)
 	return err
 }
+
 func (s *Store) transaction(ctx context.Context, fn func(*sql.Tx) error) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -394,6 +412,7 @@ func (s *Store) transaction(ctx context.Context, fn func(*sql.Tx) error) error {
 	}
 	return tx.Commit()
 }
+
 func (s *Store) FailOperation(ctx context.Context, id int64, phase domain.OperationPhase, cause error) error {
 	if phase != domain.OperationFailed && phase != domain.OperationUnknown {
 		return fmt.Errorf("invalid failure phase %q", phase)
@@ -415,6 +434,7 @@ func (s *Store) FailOperation(ctx context.Context, id int64, phase domain.Operat
 	}
 	return nil
 }
+
 func (s *Store) UnresolvedOperation(ctx context.Context, repo string, branch domain.Branch, kind domain.OperationKind) (domain.Operation, bool, error) {
 	var o domain.Operation
 	var b, k, p string
@@ -427,6 +447,7 @@ func (s *Store) UnresolvedOperation(ctx context.Context, repo string, branch dom
 	o.Phase = domain.OperationPhase(p)
 	return o, err == nil, err
 }
+
 func (s *Store) PushSHA(ctx context.Context, repo string, branch domain.Branch, remote string) (domain.CommitSHA, bool, error) {
 	var sha string
 	err := s.db.QueryRowContext(ctx, `SELECT remote_sha FROM pushes WHERE repo_path=? AND branch=? AND remote=? ORDER BY updated_at DESC LIMIT 1`, repo, branch, remote).Scan(&sha)
@@ -435,6 +456,7 @@ func (s *Store) PushSHA(ctx context.Context, repo string, branch domain.Branch, 
 	}
 	return domain.CommitSHA(sha), err == nil, err
 }
+
 func (s *Store) PullRequest(ctx context.Context, repo string, branch domain.Branch) (domain.PullRequestRecord, bool, error) {
 	p, err := scanPR(s.db.QueryRowContext(ctx, `SELECT repository_id,pull_request_id,number,head_repository_id,head_branch,base_branch,state,is_draft,title,body,head_sha FROM pull_requests WHERE repo_path=? AND branch=?`, repo, branch))
 	if errors.Is(err, sql.ErrNoRows) {
@@ -459,9 +481,11 @@ func scanPR(row rowScanner) (domain.PullRequestRecord, error) {
 	p.HeadSHA = domain.CommitSHA(sha)
 	return p, err
 }
+
 func (s *Store) SavePullRequestState(ctx context.Context, repo string, branch domain.Branch, p domain.PullRequestRecord) error {
 	return s.transaction(ctx, func(tx *sql.Tx) error { return upsertPR(ctx, tx, repo, branch, p) })
 }
+
 func (s *Store) AppendEvent(ctx context.Context, e domain.Event) error {
 	if e.Repository == "" || e.Branch == "" || e.Kind == "" {
 		return fmt.Errorf("event requires repository, branch, and kind")
@@ -482,6 +506,7 @@ func (s *Store) AppendEvent(ctx context.Context, e domain.Event) error {
 	_, err := s.db.ExecContext(ctx, `INSERT INTO events(occurred_at,repository,branch,kind,commit_sha,pull_request_id,pull_request_number,ci_state,payload) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(repository,branch,kind,commit_sha,pull_request_id,ci_state,payload) DO NOTHING`, at.UTC().Format(time.RFC3339Nano), e.Repository, e.Branch, e.Kind, e.CommitSHA, e.PullRequestID, e.PullRequestNumber, e.CIState, payload)
 	return err
 }
+
 func (s *Store) Events(ctx context.Context, repo string, after int64) ([]domain.Event, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT id,occurred_at,repository,branch,kind,commit_sha,pull_request_id,pull_request_number,ci_state,payload FROM events WHERE repository=? AND id>? ORDER BY id`, repo, after)
 	if err != nil {
@@ -508,6 +533,7 @@ func (s *Store) Events(ctx context.Context, repo string, after int64) ([]domain.
 	}
 	return out, rows.Err()
 }
+
 func (s *Store) Status(ctx context.Context, repo string) (domain.RepositoryStatus, error) {
 	status := domain.RepositoryStatus{Repository: repo, Plans: []domain.PlanStatus{}}
 	rows, err := s.db.QueryContext(ctx, `SELECT branch FROM plans WHERE repo_path=? ORDER BY branch`, repo)

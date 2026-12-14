@@ -17,11 +17,13 @@ type Observation struct {
 	PullRequestOutcomeUnknown bool
 	AllowReopen               bool
 }
+
 type Action struct {
 	Kind        domain.OperationKind
 	Commit      *domain.Commit
 	PullRequest *domain.PullRequestRecord
 }
+
 type Decision struct {
 	Actions []Action
 	Blocked string

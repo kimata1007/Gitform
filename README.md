@@ -58,4 +58,4 @@ See [the architecture and declaration contract](docs/architecture.md), [AI agent
 
 ## Go formatting and linting
 
-Run `golangci-lint fmt` (v2.16.0) to apply gofumpt and goimports, and `golangci-lint run` to check formatting and lint. Follow the Google Go Style Guide and use multiline non-empty function bodies. The Auto format workflow commits formatting-only changes to same-repository PR branches without force-pushing. Fork PRs are check-only. The optional `FORMAT_PUSH_TOKEN` can trigger fresh PR checks; the default GitHub token may suppress or require approval for follow-up runs. No automatic semantic lint fixes are applied.
+Run `golangci-lint fmt` (v2.16.0) locally to apply gofumpt and goimports, and `golangci-lint run` to check formatting and lint. Follow the Google Go Style Guide and use multiline non-empty function bodies. CI checks code without automatically modifying or pushing it.

@@ -1,4 +1,4 @@
-package ipc
+package http
 
 import (
 	"context"
@@ -6,11 +6,13 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/kimata1007/gitform/internal/api"
 )
 
 func TestRouter(t *testing.T) {
-	e := router(func(_ context.Context, req Request) Response {
-		return Response{OK: true, Message: req.Action}
+	e := router(func(_ context.Context, req api.Request) api.Response {
+		return api.Response{OK: true, Message: req.Action}
 	})
 	for _, tc := range []struct {
 		path string
@@ -32,10 +34,3 @@ func TestRouter(t *testing.T) {
 	}
 }
 
-func TestTLSRequiresCredentials(t *testing.T) {
-	t.Setenv("GITFORM_TLS_CERT_FILE", "")
-	t.Setenv("GITFORM_TLS_KEY_FILE", "")
-	if _, err := tlsConfig(true); err == nil {
-		t.Fatal("missing server credentials accepted")
-	}
-}

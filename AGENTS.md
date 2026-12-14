@@ -29,3 +29,10 @@
 - Write non-empty function and method bodies on multiple lines, including simple getters. Keep empty bodies concise.
 - Group standard-library imports separately from other imports; use goimports to manage imports.
 - Run `golangci-lint run`, `go vet ./...`, and `go test -race ./...` before submitting changes.
+
+## Architecture
+
+- Use hexagonal architecture and idiomatic Go. HTTP and CLI are inbound adapters; Git, GitHub, filesystem and SQLite are outbound adapters.
+- Keep Echo in internal/adapter/http, HTTPS client in internal/client, environment and TLS configuration in internal/config, and API wire types in internal/api.
+- Keep application and domain independent of HTTP, CLI and concrete adapters. Assemble dependencies in cmd/gitform.
+- Prefer cohesive packages, explicit dependencies, KISS and YAGNI. Do not introduce IPC or socket-based transport.

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kimata1007/gitform/internal/agent"
+	"github.com/kimata1007/gitform/internal/api"
 	"github.com/kimata1007/gitform/internal/domain"
 )
 
@@ -38,18 +38,18 @@ func TestRootHelpVersionAndArgumentValidation(t *testing.T) {
 	}
 }
 
-func TestStatusJSONUsesAgentIPCAndTypedStatus(t *testing.T) {
+func TestStatusJSONUsesAgentHTTPAndTypedStatus(t *testing.T) {
 	previous := sendRequest
 	t.Cleanup(func() { sendRequest = previous })
 	called := false
-	sendRequest = func(_ context.Context, req agent.Request) (agent.Response, error) {
+	sendRequest = func(_ context.Context, req api.Request) (api.Response, error) {
 		called = true
 		if req.Action != "status" || req.Path != "." {
-			t.Fatalf("unexpected IPC request: %+v", req)
+			t.Fatalf("unexpected HTTP request: %+v", req)
 		}
 		status := domain.RepositoryStatus{Repository: "/repo", Plans: []domain.PlanStatus{{Branch: "feature", Commits: []domain.CommitStatus{{ID: "commit-one", State: domain.CommitReady, SHA: "abc123"}}}}}
 		encoded, err := json.Marshal(status)
-		return agent.Response{OK: true, Lines: []string{string(encoded)}}, err
+		return api.Response{OK: true, Lines: []string{string(encoded)}}, err
 	}
 	output, err := executeCommand(context.Background(), "status", "--json")
 	if err != nil || !called {
@@ -73,12 +73,12 @@ func TestEventsJSONAfterAndFollowCancellation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sendRequest = func(_ context.Context, req agent.Request) (agent.Response, error) {
+	sendRequest = func(_ context.Context, req api.Request) (api.Response, error) {
 		called = true
 		if req.Action != "events" || req.After != 3 {
-			t.Fatalf("unexpected events IPC request: %+v", req)
+			t.Fatalf("unexpected events HTTP request: %+v", req)
 		}
-		return agent.Response{OK: true, Lines: []string{string(encoded)}}, nil
+		return api.Response{OK: true, Lines: []string{string(encoded)}}, nil
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	timer := time.AfterFunc(100*time.Millisecond, cancel)
@@ -96,16 +96,16 @@ func TestEventsJSONAfterAndFollowCancellation(t *testing.T) {
 	}
 }
 
-func TestEventsRejectNegativeCursorBeforeIPC(t *testing.T) {
+func TestEventsRejectNegativeCursorBeforeHTTP(t *testing.T) {
 	previous := sendRequest
 	t.Cleanup(func() { sendRequest = previous })
 	called := false
-	sendRequest = func(context.Context, agent.Request) (agent.Response, error) {
+	sendRequest = func(context.Context, api.Request) (api.Response, error) {
 		called = true
-		return agent.Response{}, nil
+		return api.Response{}, nil
 	}
 	_, err := executeCommand(context.Background(), "events", "--after", "-1")
 	if err == nil || called {
-		t.Fatalf("negative cursor error=%v, IPC called=%t", err, called)
+		t.Fatalf("negative cursor error=%v, HTTP called=%t", err, called)
 	}
 }

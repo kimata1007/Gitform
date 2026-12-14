@@ -1,4 +1,4 @@
-package agent
+package management
 
 import (
 	"os/exec"
@@ -30,11 +30,11 @@ func TestUnregisterWaitsForRepositoryOperation(t *testing.T) {
 	if err = store.RegisterRepository(ctx, domain.Repository{Path: repo.RootPath(), CommonDir: repo.CommonDirPath()}); err != nil {
 		t.Fatal(err)
 	}
-	daemon := &daemon{store: store, git: gitadapter.Adapter{}, locks: make(map[string]*sync.Mutex)}
+	daemon := &Service{store: store, git: gitadapter.Adapter{}, locks: make(map[string]*sync.Mutex)}
 	lock := daemon.lock(repo.CommonDirPath())
 	lock.Lock()
 	result := make(chan Response, 1)
-	go func() { result <- daemon.unregister(ctx, root) }()
+	go func() { result <- daemon.Unregister(ctx, root) }()
 	select {
 	case response := <-result:
 		lock.Unlock()

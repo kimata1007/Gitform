@@ -1,0 +1,55 @@
+name: Go quality
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  quality:
+    name: Go format and lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check Go project layout
+        id: project
+        shell: bash
+        run: |
+          if [[ -f go.mod ]]; then
+            echo "module=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "module=false" >> "$GITHUB_OUTPUT"
+            if [[ -n "$(git ls-files -- '*.go')" ]]; then
+              echo "::error::Go source files exist but go.mod is missing."
+              exit 1
+            fi
+            echo "::notice::No Go module or source files yet; skipping Go checks."
+          fi
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.project.outputs.module == 'true'
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Check gofmt
+        if: steps.project.outputs.module == 'true'
+        shell: bash
+        run: |
+          git ls-files -z -- '*.go' | xargs -0 -r gofmt -l > "$RUNNER_TEMP/gofmt.txt"
+          if [[ -s "$RUNNER_TEMP/gofmt.txt" ]]; then
+            cat "$RUNNER_TEMP/gofmt.txt"
+            echo "::error::Go files require gofmt."
+            exit 1
+          fi
+
+      - name: Run golangci-lint
+        if: steps.project.outputs.module == 'true'
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: v2.16.0

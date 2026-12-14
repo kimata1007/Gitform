@@ -21,3 +21,11 @@
 - Keep YAML strict, reject unsafe paths and symlinks, and verify snapshots immediately before updating refs.
 - Add tests for new behavior and failure boundaries. Run `gofmt`, `go vet ./...`, `go test -race ./...`, and CGO-disabled builds for Linux and macOS architectures before changing CI claims.
 - Keep documentation aligned with the implementation and describe unverified behavior as a limitation.
+
+## Go coding style
+
+- Follow the Google Go Style Guide and Go Code Review Comments.
+- Format Go source with gofumpt and goimports via `golangci-lint fmt`.
+- Write non-empty function and method bodies on multiple lines, including simple getters. Keep empty bodies concise.
+- Group standard-library imports separately from other imports; use goimports to manage imports.
+- Run `golangci-lint run`, `go vet ./...`, and `go test -race ./...` before submitting changes.

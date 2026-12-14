@@ -21,6 +21,7 @@ type Filesystem interface {
 	Watch(context.Context, []string) (<-chan struct{}, <-chan error)
 	Register(context.Context, string, string) error
 }
+
 type GitRepository interface {
 	RootPath() string
 	CommonDirPath() string
@@ -38,6 +39,7 @@ type GitRepository interface {
 	PlanDirectoryTracked(context.Context, domain.Branch) (bool, error)
 	IndexTracksPlanDirectory(context.Context) (bool, error)
 }
+
 type Git interface {
 	Open(context.Context, string) (GitRepository, error)
 }

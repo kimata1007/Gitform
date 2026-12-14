@@ -27,16 +27,19 @@ type yamlCommit struct {
 	Message string   `yaml:"message"`
 	Files   []string `yaml:"files"`
 }
+
 type yamlPush struct {
 	State  string `yaml:"state"`
 	Remote string `yaml:"remote"`
 }
+
 type yamlPR struct {
 	State string `yaml:"state"`
 	Title string `yaml:"title"`
 	Base  string `yaml:"base"`
 	Body  string `yaml:"body"`
 }
+
 type yamlPlan struct {
 	Version int          `yaml:"version"`
 	Branch  string       `yaml:"branch"`

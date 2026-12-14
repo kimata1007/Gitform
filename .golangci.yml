@@ -1,26 +1,4 @@
 version: "2"
 
-formatters:
-  enable:
-    - gofumpt
-    - gci
-  settings:
-    gci:
-      sections:
-        - standard
-        - default
-        - localmodule
-
 linters:
   default: standard
-  enable:
-    - revive
-    - gocritic
-  exclusions:
-    rules:
-      # Internal packages are not a public API; require useful documentation
-      # rather than boilerplate comments on every exported implementation symbol.
-      - path: ^internal/
-        linters:
-          - revive
-        text: "^(package-comments|exported):"

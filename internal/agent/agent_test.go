@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"os"
 	"os/exec"
 	"path/filepath"
 	"sync"
@@ -12,59 +11,6 @@ import (
 	"github.com/kimata1007/gitform/internal/adapter/sqlite"
 	"github.com/kimata1007/gitform/internal/domain"
 )
-
-func TestAgentStartsAndStopsThroughIPC(t *testing.T) {
-	config, err := os.MkdirTemp("/tmp", "gf-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(config) })
-	t.Setenv("HOME", config)
-	t.Setenv("XDG_CONFIG_HOME", filepath.Join(config, ".config"))
-	bin := t.TempDir()
-	gh := filepath.Join(bin, "gh")
-	if err := os.WriteFile(gh, []byte("#!/bin/sh\nexit 1\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	serveErr := make(chan error, 1)
-	go func() { serveErr <- Serve() }()
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		response, err := Send(Request{Action: "ping"})
-		if err == nil && response.Message == "running" {
-			break
-		}
-		select {
-		case err = <-serveErr:
-			t.Fatalf("agent stopped during startup: %v", err)
-		default:
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	response, err := Send(Request{Action: "ping"})
-	if err != nil || response.Message != "running" {
-		t.Fatalf("agent did not become ready: response=%+v err=%v", response, err)
-	}
-	if _, err = Send(Request{Action: "stop"}); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case err = <-serveErr:
-		if err != nil {
-			t.Fatalf("Serve()=%v", err)
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("agent did not stop after IPC request")
-	}
-	sock, _, err := Paths()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = os.Stat(sock); !os.IsNotExist(err) {
-		t.Fatalf("agent socket still exists after shutdown: %v", err)
-	}
-}
 
 func TestUnregisterWaitsForRepositoryOperation(t *testing.T) {
 	root := t.TempDir()

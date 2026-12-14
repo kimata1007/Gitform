@@ -45,6 +45,9 @@ func Open(ctx context.Context, path string) (*Store, error) {
 }
 
 func OpenUserStore(ctx context.Context) (*Store, error) {
+	if path := os.Getenv("GITFORM_DB_PATH"); path != "" {
+		return Open(ctx, path)
+	}
 	base, err := os.UserConfigDir()
 	if err != nil {
 		return nil, err

@@ -40,7 +40,7 @@ func newRoot() *cobra.Command {
 
 func agentCommand() *cobra.Command {
 	cmd := &cobra.Command{Use: "agent", Short: "Manage the local Gitform agent", Args: cobra.NoArgs}
-	cmd.AddCommand(&cobra.Command{Use: "serve", Hidden: true, Args: cobra.NoArgs, RunE: func(*cobra.Command, []string) error { return agent.Serve() }})
+	cmd.AddCommand(&cobra.Command{Use: "serve", Args: cobra.NoArgs, RunE: func(*cobra.Command, []string) error { return agent.Serve() }})
 	cmd.AddCommand(&cobra.Command{Use: "start", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error { return start(c.Context()) }})
 	cmd.AddCommand(&cobra.Command{Use: "stop", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
 		_, err := sendRequest(c.Context(), agent.Request{Action: "stop"})
@@ -213,6 +213,10 @@ func logsCommand() *cobra.Command {
 }
 
 func start(ctx context.Context) error {
+	if os.Getenv("GITFORM_API_URL") != "" {
+		_, err := sendRequest(ctx, agent.Request{Action: "ping"})
+		return err
+	}
 	if _, err := sendRequest(ctx, agent.Request{Action: "ping"}); err == nil {
 		return nil
 	}

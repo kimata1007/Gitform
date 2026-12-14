@@ -45,9 +45,11 @@ type daemon struct {
 func Paths() (string, string, error) {
 	return ipc.Paths()
 }
+
 func Send(req Request) (Response, error) {
 	return SendContext(context.Background(), req)
 }
+
 func SendContext(ctx context.Context, req Request) (Response, error) {
 	return ipc.Send(ctx, req)
 }
@@ -76,7 +78,10 @@ func Serve() error {
 	monitorService := &monitor.Service{GitHub: githubClient, Store: store}
 	d.engine = &reconcile.Service{Apply: applier, Monitor: monitorService, Files: d.files, Git: d.git, GitHub: githubClient, Store: store}
 	watchDone := make(chan struct{})
-	go func() { defer close(watchDone); d.watch(ctx) }()
+	go func() {
+		defer close(watchDone)
+		d.watch(ctx)
+	}()
 	err = ipc.Serve(ctx, d.dispatch)
 	cancel()
 	<-watchDone
@@ -451,6 +456,7 @@ func (d *daemon) watch(ctx context.Context) {
 		}
 	}
 }
+
 func fail(e error) Response {
 	return Response{Message: e.Error()}
 }

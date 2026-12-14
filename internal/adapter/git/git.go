@@ -29,13 +29,16 @@ type CommandError struct {
 func (e *CommandError) Error() string {
 	return fmt.Sprintf("git command failed (exit %d): %s", e.ExitCode, e.Stderr)
 }
+
 func (e *CommandError) Unwrap() error {
 	return e.Cause
 }
+
 type Repo struct {
 	Root      string
 	CommonDir string
 }
+
 type Draft struct {
 	SHA         domain.CommitSHA
 	Tree        domain.TreeSHA
@@ -70,12 +73,15 @@ func (Adapter) Open(ctx context.Context, path string) (application.GitRepository
 	}
 	return r, nil
 }
+
 func (r Repo) RootPath() string {
 	return r.Root
 }
+
 func (r Repo) CommonDirPath() string {
 	return r.CommonDir
 }
+
 func (r Repo) RemoteURL(ctx context.Context, remote string) (string, error) {
 	b, err := run(ctx, r.Root, nil, nil, "remote", "get-url", "--push", remote)
 	if err != nil {

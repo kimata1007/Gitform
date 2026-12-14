@@ -69,16 +69,19 @@ type Commit struct {
 	Message string
 	Files   []string
 }
+
 type Push struct {
 	State  PushState
 	Remote string
 }
+
 type PullRequest struct {
 	State PullRequestState
 	Title string
 	Base  string
 	Body  string
 }
+
 type Plan struct {
 	Version     int
 	Branch      Branch
@@ -86,6 +89,7 @@ type Plan struct {
 	Push        *Push
 	PullRequest *PullRequest
 }
+
 type SnapshotFile struct {
 	Path    string
 	Content []byte
@@ -93,10 +97,12 @@ type SnapshotFile struct {
 	Exists  bool
 	SHA256  [32]byte
 }
+
 type Snapshot struct {
 	DeclarationSHA256 [32]byte
 	Files             []SnapshotFile
 }
+
 type DraftCommit struct {
 	SHA         CommitSHA
 	Tree        TreeSHA
@@ -110,6 +116,7 @@ type Repository struct {
 	CommonDir string
 	GitHubID  RepositoryID
 }
+
 type ExecutedCommit struct {
 	ID          CommitID
 	SHA         CommitSHA
@@ -117,6 +124,7 @@ type ExecutedCommit struct {
 	Parent      CommitSHA
 	Fingerprint string
 }
+
 type PullRequestRecord struct {
 	RepositoryID     RepositoryID
 	ID               PullRequestID
@@ -130,6 +138,7 @@ type PullRequestRecord struct {
 	Body             string
 	HeadSHA          CommitSHA
 }
+
 type Operation struct {
 	ID             int64
 	RepositoryPath string
@@ -141,6 +150,7 @@ type Operation struct {
 	Phase          OperationPhase
 	Error          string
 }
+
 type EventKind string
 
 const (
@@ -165,11 +175,13 @@ type Event struct {
 	CIState           string        `json:"ci_state,omitempty"`
 	Payload           string        `json:"payload,omitempty"`
 }
+
 type RepositoryStatus struct {
 	Repository string       `json:"repository"`
 	Plans      []PlanStatus `json:"plans"`
 	Unresolved []Operation  `json:"unresolved,omitempty"`
 }
+
 type PlanStatus struct {
 	Branch      Branch             `json:"branch"`
 	Ref         CommitSHA          `json:"ref,omitempty"`
@@ -177,17 +189,20 @@ type PlanStatus struct {
 	Push        *PushStatus        `json:"push,omitempty"`
 	PullRequest *PullRequestStatus `json:"pull_request,omitempty"`
 }
+
 type CommitStatus struct {
 	ID    CommitID    `json:"id"`
 	State CommitState `json:"state"`
 	SHA   CommitSHA   `json:"sha,omitempty"`
 }
+
 type PushStatus struct {
 	Remote    string    `json:"remote"`
 	Desired   PushState `json:"desired"`
 	LocalSHA  CommitSHA `json:"local_sha,omitempty"`
 	RemoteSHA CommitSHA `json:"remote_sha,omitempty"`
 }
+
 type PullRequestStatus struct {
 	ID      PullRequestID  `json:"id,omitempty"`
 	Number  int            `json:"number,omitempty"`
@@ -197,12 +212,14 @@ type PullRequestStatus struct {
 	Checks  []CheckStatus  `json:"checks,omitempty"`
 	Reviews []ReviewStatus `json:"reviews,omitempty"`
 }
+
 type CheckStatus struct {
 	Name  string    `json:"name"`
 	State string    `json:"state"`
 	SHA   CommitSHA `json:"sha"`
 	URL   string    `json:"url,omitempty"`
 }
+
 type ReviewStatus struct {
 	Author      string    `json:"author"`
 	State       string    `json:"state"`
@@ -220,9 +237,11 @@ type ValidationError struct {
 func (e *ValidationError) Error() string {
 	return fmt.Sprintf("%s: %v", e.Field, e.Err)
 }
+
 func (e *ValidationError) Unwrap() error {
 	return e.Err
 }
+
 var ErrInvalidValue = errors.New("invalid value")
 
 func (p Plan) Validate() error {

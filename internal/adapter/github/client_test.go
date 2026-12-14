@@ -19,7 +19,9 @@ import (
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
-func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {
+	return f(r)
+}
 func mockResponse(req *http.Request, status int, header http.Header, body any) *http.Response {
 	b, _ := json.Marshal(body)
 	if header == nil {

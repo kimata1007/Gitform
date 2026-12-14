@@ -42,8 +42,12 @@ type daemon struct {
 	stop   context.CancelFunc
 }
 
-func Paths() (string, string, error)     { return ipc.Paths() }
-func Send(req Request) (Response, error) { return SendContext(context.Background(), req) }
+func Paths() (string, string, error) {
+	return ipc.Paths()
+}
+func Send(req Request) (Response, error) {
+	return SendContext(context.Background(), req)
+}
 func SendContext(ctx context.Context, req Request) (Response, error) {
 	return ipc.Send(ctx, req)
 }
@@ -447,4 +451,6 @@ func (d *daemon) watch(ctx context.Context) {
 		}
 	}
 }
-func fail(e error) Response { return Response{Message: e.Error()} }
+func fail(e error) Response {
+	return Response{Message: e.Error()}
+}

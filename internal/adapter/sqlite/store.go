@@ -51,7 +51,9 @@ func OpenUserStore(ctx context.Context) (*Store, error) {
 	}
 	return Open(ctx, filepath.Join(base, "gitform", "state.db"))
 }
-func (s *Store) Close() error { return s.db.Close() }
+func (s *Store) Close() error {
+	return s.db.Close()
+}
 func (s *Store) migrate(ctx context.Context) error {
 	var version int
 	if err := s.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {

@@ -217,9 +217,12 @@ type ValidationError struct {
 	Err   error
 }
 
-func (e *ValidationError) Error() string { return fmt.Sprintf("%s: %v", e.Field, e.Err) }
-func (e *ValidationError) Unwrap() error { return e.Err }
-
+func (e *ValidationError) Error() string {
+	return fmt.Sprintf("%s: %v", e.Field, e.Err)
+}
+func (e *ValidationError) Unwrap() error {
+	return e.Err
+}
 var ErrInvalidValue = errors.New("invalid value")
 
 func (p Plan) Validate() error {

@@ -45,8 +45,8 @@ func Send(ctx context.Context, req api.Request) (api.Response, error) {
 	transport := &http.Transport{TLSClientConfig: tlsConfig}
 	defer transport.CloseIdleConnections()
 	client := &http.Client{
-		Transport:     transport,
-		Timeout:       35 * time.Second,
+		Transport: transport,
+		Timeout:   35 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},

@@ -1,0 +1,7 @@
+image: ghcr.io/kimata1007/gitform
+tag: ""
+host: "0.0.0.0"
+port: 8443
+tlsSecret: gitform-tls
+dataClaim: gitform-data
+repositoryClaim: gitform-repositories

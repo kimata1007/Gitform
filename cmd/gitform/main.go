@@ -8,7 +8,7 @@ import (
 )
 
 func main() {
-	if err := cli.Run(os.Args[1:]); err != nil {
+	if err := cli.Run(os.Args[1:], serve); err != nil {
 		fmt.Fprintln(os.Stderr, "gitform:", err)
 		os.Exit(1)
 	}

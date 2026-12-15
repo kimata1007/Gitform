@@ -7,6 +7,7 @@ toolchain go1.27.5
 require (
 	github.com/fsnotify/fsnotify v1.10.1
 	github.com/google/go-github/v93 v93.0.0
+	github.com/labstack/echo/v5 v5.5.0
 	github.com/spf13/cobra v1.10.2
 	go.yaml.in/yaml/v3 v3.0.6
 	golang.org/x/sys v0.49.0

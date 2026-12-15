@@ -1,0 +1,66 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: {{ .Release.Name }}
+  template:
+    metadata:
+      labels:
+        app: {{ .Release.Name }}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        fsGroup: 10001
+      containers:
+        - name: gitform
+          image: "{{ .Values.image }}:{{ required "image tag is required" .Values.tag }}"
+          ports:
+            - containerPort: {{ .Values.port }}
+          env:
+            - name: GITFORM_HOST
+              value: {{ .Values.host | quote }}
+            - name: GITFORM_PORT
+              value: {{ .Values.port | quote }}
+            - name: GITFORM_DB_PATH
+              value: /data/state.db
+            - name: GITFORM_TLS_CERT_FILE
+              value: /tls/tls.crt
+            - name: GITFORM_TLS_KEY_FILE
+              value: /tls/tls.key
+            - name: GITFORM_TLS_CLIENT_CA_FILE
+              value: /tls/ca.crt
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          readinessProbe:
+            tcpSocket:
+              port: {{ .Values.port }}
+          livenessProbe:
+            tcpSocket:
+              port: {{ .Values.port }}
+          volumeMounts:
+            - name: tls
+              mountPath: /tls
+              readOnly: true
+            - name: data
+              mountPath: /data
+            - name: repositories
+              mountPath: /repos
+      volumes:
+        - name: tls
+          secret:
+            secretName: {{ .Values.tlsSecret }}
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ .Values.dataClaim }}
+        - name: repositories
+          persistentVolumeClaim:
+            claimName: {{ .Values.repositoryClaim }}

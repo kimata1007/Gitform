@@ -4,7 +4,7 @@
 
 ## 目的
 
-Gitformは既存のGitとGitHubに対する宣言的なコントローラーである。AIエージェントや開発者はコードを編集し、YAMLにコミット、Push、PRの望ましい状態を記述する。ローカルのGitform Agentが非同期に操作を実行する。AIの実装をGit操作やネットワーク待ちで中断させないことを目的とする。
+Gitformは既存のGitとGitHubに対する宣言的なコントローラーである。AIエージェントや開発者はコードを編集し、YAMLにコミット、Push、PRの望ましい状態を記述する。登録先のGitform Agentが非同期に操作を実行する。AIの実装をGit操作やネットワーク待ちで中断させないことを目的とする。
 
 ## 設計原則
 
@@ -15,7 +15,7 @@ Gitformは既存のGitとGitHubに対する宣言的なコントローラーで�
 - Gitform固有のID、Trailer、Notesなどを公開するGit履歴に追加しない。コミットメッセージは宣言された内容を使用する。
 - Working Treeや通常のIndexを書き換えず、AIの編集とGit操作を分離する。
 - Git標準機能、既存のGit/GitHub認証、外部CIを利用する。
-- 一台につき一つの常駐Agentが登録済みの複数リポジトリを管理する。
+- 一つの常駐Agentが登録済みの複数リポジトリを管理する。
 
 ## 宣言ファイル
 
@@ -72,6 +72,10 @@ GlobにGoの `filepath.Glob` を使い、パスはリポジトリ相対とする
 
 ## アーキテクチャ
 
+`cmd/gitform` が依存関係を組み立てる。CLI（`internal/cli`）はHTTPSクライアント（`internal/client`）を通じてAgentを呼び出す。AgentではEcho（`internal/adapter/http`）がリクエストを受け付け、登録や状態取得を `internal/application/management` に渡す。通信の型は `internal/api`、環境変数とTLS設定は `internal/config` にまとめる。
+
+`internal/application` は外部操作に必要なインターフェースを定義し、`internal/adapter` 配下のGit・GitHub・ファイルシステム・SQLite実装がそれを満たす。アプリケーション層とドメイン層はCLIやEchoに依存しない。
+
 | コンポーネント | 責務 |
 | --- | --- |
 | Gitform CLI | Agentの起動・停止、リポジトリ登録、状態・イベント取得 |
@@ -125,7 +129,7 @@ CIの待機・実行中・成功・失敗・キャンセル等、Reviewの承認
 
 ## SQLiteと障害復旧
 
-マシン単位のSQLiteを使用する。宣言やGit履歴の複製を正本にはせず、識別子の対応付け、操作の復旧、監視状態を保持する。
+Agentの実行ユーザーごとのSQLiteを使用する。宣言やGit履歴の複製を正本にはせず、識別子の対応付け、操作の復旧、監視状態を保持する。
 
 | 論理テーブル | 保存情報 |
 | --- | --- |
@@ -143,21 +147,36 @@ PR作成にはSQLiteとGitHubをまたぐ原子的な確定機構がない。応
 
 ## Agent・CLI
 
-GoのシングルバイナリをLinux/macOSで提供する。一台につき一つのAgentが常駐し、登録済みリポジトリを監視する。CLIとAgentのローカル通信にはUnix Domain Socketを使い、所有者限定のアクセスと単一起動を保証する。
+CLIとAgentは同じGoバイナリから別プロセスとして動作する。Agentはユーザー設定ディレクトリ内の `gitform/agent.lock` を排他ロックし、同じロックファイルを使うサーバーの多重起動を防ぐ。
+
+### HTTPS APIと認証
+
+Agentの既定の待受先は `0.0.0.0:8443`、CLIの既定の接続先は `https://localhost:8443`。待受先は `GITFORM_HOST` と `GITFORM_PORT` で変更できる。CLIも既定URLのポートに `GITFORM_PORT` を使う。別のホストに接続する場合は `GITFORM_API_URL` を指定する。
+
+ローカル接続を含め、TLS 1.3以上の相互認証（mTLS）を必須とする。CLIはサーバー証明書と接続先のホスト名を検証し、Agentはクライアント証明書を検証する。**認証された全クライアントにAgentの停止を含む管理権限がある。** クライアント証明書には専用CAを使い、発行先を管理者に限定する。Git・GitHubの認証情報はAgent側で別途用意する。
+
+- `GET /health` はmTLSで認証したクライアントからの疎通確認に使う。
+- `POST /api/v1/{action}` はJSONで要求を受け付ける。操作はURLで決まり、本文は最大1 MiBで、未知のフィールドや複数のJSON値を拒否する。
+- `register`、`unregister`、`validate`、`status`、`events` では、CLIが現在の作業ディレクトリの絶対パスを送る。Agentは自身のファイルシステム上でそのパスを参照する。別ホストやコンテナで動かす場合は、同じリポジトリを同じ絶対パスで共有する。
+
+証明書の環境変数とHelmの構成は [HTTPSデプロイ手順](https-deployment.md) を参照する。Helmでは単一レプリカで運用し、TLS用Secretと、状態保存用・リポジトリ用のPVCを用意する。
+
+### コマンド
 
 | コマンド | 用途 |
 | --- | --- |
-| gitform agent start | Agent起動 |
+| gitform agent serve | HTTPSサーバーと監視処理をフォアグラウンドで実行 |
+| gitform agent start | 接続を確認し、必要に応じてローカルAgentを起動 |
 | gitform agent stop | Agent停止 |
-| gitform agent status | Agent稼働状態 |
+| gitform agent status | pingで稼働を確認。通信・認証エラーでも stopped と表示 |
 | gitform register | 現在のリポジトリを登録し .gitform/ とローカル除外を設定 |
 | gitform unregister | 監視解除。履歴・PRは変更しない |
 | gitform status [--json] | Commit・Push・PR・CIの状態取得 |
-| gitform logs | ログ取得 |
-| gitform events [--json] [--follow] [--after ID] | JSON Linesイベント取得・購読 |
+| gitform logs | APIで取得できない場合はCLI側の agent.log を参照。リモートAgentのログはサーバー出力で確認 |
+| gitform events [--json] [--follow] [--after ID] | JSON Linesでイベントを取得。--follow は前回の最大IDより後のイベントを1秒間隔で照会 |
 | gitform validate | YAML検証 |
 
-独立したinitや手動applyは初期必須コマンドとしない。Agentが自動Applyする。AIにはAGENTS.mdで宣言仕様・禁止事項・状態確認方法を伝える。CLI引数、出力形式、AgentのOS別起動管理は詳細化する。
+`agent start` と `register` は最初に `ping` で接続を確認する。`GITFORM_API_URL` が未設定で接続に失敗した場合は、ローカルで `agent serve` をバックグラウンド起動する。URLを明示した場合は接続先を起動せず、疎通確認の失敗をエラーとして返す。登録後はAgentが宣言を監視し、自動でApplyする。
 
 ## 技術スタック・セキュリティ
 
@@ -168,12 +187,12 @@ GoのシングルバイナリをLinux/macOSで提供する。一台につき一�
 | 監視 | fsnotifyと定期走査 |
 | DB | SQLite |
 | Git / GitHub | Git CLI / GitHub API |
-| CLI通信 | Unix Domain Socket |
+| CLI通信 | HTTPS / JSON（Echo、mTLS） |
 | 認証 | 既存Git・GitHub認証 |
-| 配布 | シングルバイナリ |
+| 配布 | シングルバイナリ、Dockerfile、Helmチャート |
 | ログ | 構造化ログ |
 
-SQLite・ソケット等の保存先はOSのユーザーデータ規約に従う。独自の認証情報ストアは設けない。宣言は登録されたリポジトリの範囲でのみ操作し、パス逸脱、任意コマンド実行、未許可リモートへの転送、管理ファイルや機密情報の誤コミットを防ぐ。認証情報をログに出さない。Gitコマンドは引数配列で起動する。
+SQLiteはOSのユーザー設定ディレクトリ配下の `gitform/state.db` に保存する。独自の認証情報ストアは設けない。宣言は登録されたリポジトリの範囲でのみ操作し、パス逸脱、任意コマンド実行、未許可リモートへの転送、管理ファイルや機密情報の誤コミットを防ぐ。認証情報をログに出さない。Gitコマンドは引数配列で起動する。
 
 ## テスト戦略
 

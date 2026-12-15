@@ -1,6 +1,6 @@
 # Gitform アーキテクチャ図
 
-[architecture.md](architecture.md) に記載した同一プロセスの実装構成と主要な処理順を示す。ComponentはAgent内の論理モジュールであり、独立したサービスではない。ライブGitHub統合試験は未実施。矢印は原則として操作・通信・依存の方向を示す。
+[architecture.md](architecture.md) に記載したCLIとAgentの構成と主要な処理順を示す。ComponentはAgent内の論理モジュールであり、独立したサービスではない。ライブGitHub統合試験は未実施。矢印は原則として操作・通信・依存の方向を示す。
 
 ## C4 Level 1: System Context
 
@@ -44,7 +44,7 @@ Rel(user, cli, "起動・登録・状態確認")
 Rel(ai, worktree, "コード編集")
 Rel(ai, plans, "ブランチごとの宣言")
 Rel(ai, cli, "状態確認・イベント購読")
-Rel(cli, agent, "ローカルIPC", "Unix Domain Socket")
+Rel(cli, agent, "管理API", "HTTPS / mTLS")
 Rel(agent, plans, "読み込み・監視")
 Rel(agent, worktree, "対象ファイル取得・固定")
 Rel(agent, db, "操作意図・対応情報・結果を永続化")
@@ -53,7 +53,7 @@ Rel(git, github, "Fast-forward Push")
 Rel(agent, github, "PR操作・CI等の状態取得", "GitHub API")
 ```
 
-一台につき一つのAgentが複数の登録済みリポジトリを管理する。YAMLはGit管理外。SQLiteは実状態の正本ではない。
+一つのAgentが複数の登録済みリポジトリを管理する。YAMLはGit管理外。SQLiteは実状態の正本ではない。
 
 ## C4 Level 3: Gitform Agent
 
@@ -67,7 +67,7 @@ ContainerDb(db, "State Store", "SQLite", "対応情報・操作ジャーナル�
 System_Ext(github, "GitHub", "Remote・PR・CI・Review")
 Container(git, "Local Git", "Git CLI", "オブジェクト・Ref")
 Container_Boundary(agent, "Gitform Agent") {
-    Component(ipc, "IPC Server", "Go", "CLI要求受付")
+    Component(api, "HTTPS API", "Echo", "CLI要求受付")
     Component(registry, "Repository Registry", "Go", "監視対象管理")
     Component(watcher, "Plan Watcher", "Go / fsnotify", "変更通知・定期走査")
     Component(loader, "Plan Loader / Validator", "Go / YAML", "宣言解析・検証")
@@ -79,9 +79,9 @@ Container_Boundary(agent, "Gitform Agent") {
     Component(store, "State Repository", "Go / SQL", "対応情報・操作意図・結果")
     Component(events, "Event Publisher", "Go", "状態・イベント通知")
 }
-Rel(cli, ipc, "ローカルIPC")
-Rel(ipc, registry, "登録・解除")
-Rel(ipc, events, "状態・イベント取得")
+Rel(cli, api, "HTTPS / mTLS")
+Rel(api, registry, "登録・解除")
+Rel(api, events, "状態・イベント取得")
 Rel(registry, store, "登録情報")
 Rel(registry, watcher, "監視対象")
 Rel(watcher, plans, "変更検知")
@@ -107,7 +107,7 @@ Rel(events, store, "イベント保存")
 
 各Componentは同一Agent内の論理モジュール。個別のプロセスやマイクロサービスを要求しない。
 
-## Deployment View: Linux / macOS
+## Deployment View: Linux / macOS（同一ホストの例）
 
 ```mermaid
 flowchart TB
@@ -129,7 +129,7 @@ flowchart TB
         AI --> W1
         AI --> Y1
         AI --> CLI
-        CLI -->|"Unix Domain Socket"| A
+        CLI -->|"HTTPS / mTLS"| A
         A --> DB
         A -->|"取得・監視"| W1
         A --> Y1
@@ -156,7 +156,9 @@ sequenceDiagram
     participant D as SQLite
     participant F as Repository
     U->>C: gitform register
-    C->>A: リポジトリ登録要求
+    C->>A: POST /api/v1/ping（起動済みの場合）
+    A-->>C: running
+    C->>A: POST /api/v1/register（作業ディレクトリの絶対パス）
     A->>F: Gitルートと共通ディレクトリ確認
     A->>F: .gitform作成・ローカル除外設定
     A->>D: 登録情報を永続化

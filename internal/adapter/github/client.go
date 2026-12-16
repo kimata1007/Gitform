@@ -29,7 +29,7 @@ type Client struct {
 	api        *gh.Client
 	httpClient *http.Client
 	token      string
-	auth        *authTransport
+	auth       *authTransport
 	mu         sync.RWMutex
 	repos      map[domain.RepositoryID]repoKey
 }

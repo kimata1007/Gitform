@@ -11,9 +11,9 @@ import (
 
 // authTransport obtains credentials on demand. Never replay a failed mutation.
 type authTransport struct {
-	base http.RoundTripper
-	token func(context.Context, string) (string, error)
-	mu sync.Mutex
+	base   http.RoundTripper
+	token  func(context.Context, string) (string, error)
+	mu     sync.Mutex
 	states map[string]string
 }
 

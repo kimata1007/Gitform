@@ -70,6 +70,9 @@ func serve() error {
 			result = d.Validate(ctx, q.Path)
 		case "status":
 			result = d.Status(ctx, q.Path)
+			if gh != nil {
+				result.Lines = append(result.Lines, gh.AuthenticationStatus()...)
+			}
 		case "events":
 			result = d.Events(ctx, q.Path, q.After)
 		case "logs":

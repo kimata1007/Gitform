@@ -5,3 +5,8 @@ port: 8443
 tlsSecret: gitform-tls
 dataClaim: gitform-data
 repositoryClaim: gitform-repositories
+
+# Optional existing Secret managed outside Gitform. Never put token values here.
+githubAuth:
+  existingSecret: ""
+  tokenKey: GH_TOKEN

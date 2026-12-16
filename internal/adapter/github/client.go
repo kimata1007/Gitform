@@ -29,7 +29,6 @@ type Client struct {
 	api        *gh.Client
 	httpClient *http.Client
 	token      string
-	auth       *authTransport
 	mu         sync.RWMutex
 	repos      map[domain.RepositoryID]repoKey
 }
@@ -43,9 +42,8 @@ func New(httpClient *http.Client) *Client {
 }
 
 func FromGHAuth(_ context.Context) (*Client, error) {
-	auth := &authTransport{base: http.DefaultTransport, token: ghAuthToken, states: make(map[string]string)}
+	auth := &authTransport{base: http.DefaultTransport, token: ghAuthToken}
 	client := New(&http.Client{Timeout: 30 * time.Second, Transport: auth})
-	client.auth = auth
 	return client, nil
 }
 

@@ -36,7 +36,7 @@ func (a *authTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, err
 	}
 	if response.StatusCode == http.StatusUnauthorized {
-		a.setState(host, "authentication required")
+		slog.Warn("GitHub authentication required; run gh auth login", "host", host)
 	}
 	return response, nil
 }

@@ -1,7 +1,6 @@
 package github
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -30,7 +29,7 @@ type Client struct {
 	api        *gh.Client
 	httpClient *http.Client
 	token      string
-	cliAuth    bool
+	auth        *authTransport
 	mu         sync.RWMutex
 	repos      map[domain.RepositoryID]repoKey
 }
@@ -43,20 +42,10 @@ func New(httpClient *http.Client) *Client {
 	return &Client{api: api, httpClient: httpClient, repos: make(map[domain.RepositoryID]repoKey)}
 }
 
-func FromGHAuth(ctx context.Context) (*Client, error) {
-	cmd := exec.CommandContext(ctx, "gh", "auth", "token")
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	output, err := cmd.Output()
-	if err != nil {
-		return nil, fmt.Errorf("read GitHub CLI authentication token: %w: %s", err, strings.TrimSpace(stderr.String()))
-	}
-	token := strings.TrimSpace(string(output))
-	if token == "" {
-		return nil, errors.New("GitHub CLI returned an empty authentication token")
-	}
-	client := New(nil).WithToken(token)
-	client.cliAuth = true
+func FromGHAuth(_ context.Context) (*Client, error) {
+	auth := &authTransport{base: http.DefaultTransport, token: ghAuthToken, states: make(map[string]string)}
+	client := New(&http.Client{Timeout: 30 * time.Second, Transport: auth})
+	client.auth = auth
 	return client, nil
 }
 
@@ -78,12 +67,7 @@ func (c *Client) RepositoryID(ctx context.Context, remoteURL string) (domain.Rep
 		base := &url.URL{Scheme: "https", Host: host}
 		opts := []gh.ClientOptionsFunc{gh.WithHTTPClient(c.httpClient), gh.WithEnterpriseURLs(base.String(), base.String())}
 		token := c.token
-		if c.cliAuth {
-			token, err = ghAuthToken(ctx, host)
-			if err != nil {
-				return "", err
-			}
-		}
+
 		if token != "" {
 			opts = append(opts, gh.WithAuthToken(token))
 		}
@@ -106,11 +90,9 @@ func (c *Client) RepositoryID(ctx context.Context, remoteURL string) (domain.Rep
 
 func ghAuthToken(ctx context.Context, host string) (string, error) {
 	cmd := exec.CommandContext(ctx, "gh", "auth", "token", "--hostname", host)
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		return "", fmt.Errorf("read GitHub CLI authentication token for %s: %w: %s", host, err, strings.TrimSpace(stderr.String()))
+		return "", fmt.Errorf("GitHub CLI authentication unavailable for %s; run gh auth login --hostname %s", host, host)
 	}
 	token := strings.TrimSpace(string(out))
 	if token == "" {

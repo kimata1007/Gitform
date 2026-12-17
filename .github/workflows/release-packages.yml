@@ -32,6 +32,7 @@ jobs:
           fi
           echo "VERSION=$version" >> "$GITHUB_ENV"
           docker build --label org.opencontainers.image.source=https://github.com/kimata1007/Gitform -t "ghcr.io/kimata1007/gitform:v$version" .
+          docker run --rm --entrypoint gh "ghcr.io/kimata1007/gitform:v$version" --version
           docker run --rm --entrypoint git "ghcr.io/kimata1007/gitform:v$version" --version
           helm lint charts/gitform --set-string tag="v$version"
           helm template gitform charts/gitform --set-string tag="v$version" > /tmp/gitform.yaml
@@ -44,5 +45,6 @@ jobs:
         run: |
           printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
           printf '%s' "$GH_TOKEN" | helm registry login ghcr.io -u "$ACTOR" --password-stdin
-          docker push "ghcr.io/kimata1007/gitform:v$VERSION"
+          docker buildx create --use
+          docker buildx build --platform linux/amd64,linux/arm64 --label org.opencontainers.image.source=https://github.com/kimata1007/Gitform -t "ghcr.io/kimata1007/gitform:v$VERSION" --push .
           helm push "dist/gitform-$VERSION.tgz" oci://ghcr.io/kimata1007/charts

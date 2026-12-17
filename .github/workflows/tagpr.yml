@@ -6,13 +6,14 @@ permissions:
   contents: write
   pull-requests: write
   issues: read
-  actions: write
 concurrency:
   group: tagpr
   cancel-in-progress: false
 jobs:
   tagpr:
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tagpr.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -22,11 +23,20 @@ jobs:
         uses: Songmu/tagpr@047aec4b6c0ce166f52958b5a97f5a3d927fd65b # v1.22.0
         env:
           GITHUB_TOKEN: ${{ github.token }}
-      - name: Dispatch CLI release
-        if: steps.tagpr.outputs.tag != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.tagpr.outputs.tag }}
-        run: |
-          gh workflow run release-cli.yml --ref "$TAG"
-          gh workflow run release-packages.yml --ref "$TAG"
+  publish-cli:
+    needs: tagpr
+    if: needs.tagpr.outputs.tag != ''
+    permissions:
+      contents: write
+    uses: ./.github/workflows/release-cli.yml
+    with:
+      tag: ${{ needs.tagpr.outputs.tag }}
+  publish-packages:
+    needs: tagpr
+    if: needs.tagpr.outputs.tag != ''
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/release-packages.yml
+    with:
+      tag: ${{ needs.tagpr.outputs.tag }}

@@ -64,7 +64,6 @@ spec:
             {{- if .Values.githubAuth.configClaim }}
             - name: gh-config
               mountPath: /gh-config
-              readOnly: true
             {{- end }}
             - name: tls
               mountPath: /tls

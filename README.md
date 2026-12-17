@@ -12,3 +12,7 @@ Early design stage.
 
 - [Architecture (Japanese)](docs/architecture.md)
 - [C4 and sequence diagrams (Japanese)](docs/diagrams.md)
+
+## Installation
+
+See [installation and release prerequisites](docs/installation.md). Distribution is not yet verified.

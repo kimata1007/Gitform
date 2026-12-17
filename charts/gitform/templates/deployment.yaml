@@ -20,7 +20,7 @@ spec:
         fsGroup: 10001
       containers:
         - name: gitform
-          image: "{{ .Values.image }}:{{ required "image tag is required" .Values.tag }}"
+          image: "{{ .Values.image }}:{{ default .Chart.AppVersion .Values.tag | required "image tag is required" }}"
           ports:
             - containerPort: {{ .Values.port }}
           env:

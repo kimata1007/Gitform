@@ -1,9 +1,11 @@
 name: Container and Helm distribution
 on:
   pull_request:
-  workflow_dispatch:
-  push:
-    tags: ['v*']
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
 permissions:
   contents: read
 jobs:
@@ -14,6 +16,9 @@ jobs:
       packages: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -23,11 +28,10 @@ jobs:
           go test -race ./...
       - name: Package and validate
         env:
-          REF: ${{ github.ref_name }}
-          EVENT: ${{ github.event_name }}
+          REF: ${{ inputs.tag }}
         run: |
           version=0.0.0
-          if [[ "$EVENT" != pull_request ]]; then
+          if [[ -n "$REF" ]]; then
             [[ "$REF" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
             version="${REF#v}"
           fi
@@ -39,7 +43,7 @@ jobs:
           helm template gitform charts/gitform --set-string tag="v$version" > /tmp/gitform.yaml
           helm package charts/gitform --version "$version" --app-version "v$version" --destination dist
       - name: Publish
-        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && startsWith(github.ref, 'refs/tags/v')
+        if: inputs.tag != ''
         env:
           GH_TOKEN: ${{ github.token }}
           ACTOR: ${{ github.actor }}

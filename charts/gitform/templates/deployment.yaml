@@ -24,6 +24,13 @@ spec:
           ports:
             - containerPort: {{ .Values.port }}
           env:
+            {{- if and .Values.githubAuth.configClaim .Values.githubAuth.existingSecret }}
+            {{- fail "choose either githubAuth.configClaim or existingSecret" }}
+            {{- end }}
+            {{- if .Values.githubAuth.configClaim }}
+            - name: GH_CONFIG_DIR
+              value: /gh-config
+            {{- end }}
             {{- if .Values.githubAuth.existingSecret }}
             - name: GH_TOKEN
               valueFrom:
@@ -54,6 +61,11 @@ spec:
             tcpSocket:
               port: {{ .Values.port }}
           volumeMounts:
+            {{- if .Values.githubAuth.configClaim }}
+            - name: gh-config
+              mountPath: /gh-config
+              readOnly: true
+            {{- end }}
             - name: tls
               mountPath: /tls
               readOnly: true
@@ -62,6 +74,11 @@ spec:
             - name: repositories
               mountPath: /repos
       volumes:
+        {{- if .Values.githubAuth.configClaim }}
+        - name: gh-config
+          persistentVolumeClaim:
+            claimName: {{ .Values.githubAuth.configClaim | quote }}
+        {{- end }}
         - name: tls
           secret:
             secretName: {{ .Values.tlsSecret }}

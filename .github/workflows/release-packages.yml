@@ -1,0 +1,48 @@
+name: Container and Helm distribution
+on:
+  pull_request:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Test
+        run: |
+          go vet ./...
+          go test -race ./...
+      - name: Package and validate
+        env:
+          REF: ${{ github.ref_name }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          version=0.0.0
+          if [[ "$EVENT" == push ]]; then
+            [[ "$REF" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            version="${REF#v}"
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          docker build --label org.opencontainers.image.source=https://github.com/kimata1007/Gitform -t "ghcr.io/kimata1007/gitform:v$version" .
+          docker run --rm --entrypoint git "ghcr.io/kimata1007/gitform:v$version" --version
+          helm lint charts/gitform --set-string tag="v$version"
+          helm template gitform charts/gitform --set-string tag="v$version" > /tmp/gitform.yaml
+          helm package charts/gitform --version "$version" --app-version "v$version" --destination dist
+      - name: Publish
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
+          printf '%s' "$GH_TOKEN" | helm registry login ghcr.io -u "$ACTOR" --password-stdin
+          docker push "ghcr.io/kimata1007/gitform:v$VERSION"
+          helm push "dist/gitform-$VERSION.tgz" oci://ghcr.io/kimata1007/charts

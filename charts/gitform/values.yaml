@@ -10,3 +10,5 @@ repositoryClaim: gitform-repositories
 githubAuth:
   existingSecret: ""
   tokenKey: GH_TOKEN
+  # Existing PVC containing externally managed gh CLI configuration.
+  configClaim: ""

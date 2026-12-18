@@ -38,6 +38,7 @@ jobs:
           echo "VERSION=$version" >> "$GITHUB_ENV"
           docker build --label org.opencontainers.image.source=https://github.com/kimata1007/Gitform -t "ghcr.io/kimata1007/gitform:v$version" .
           docker run --rm --entrypoint git "ghcr.io/kimata1007/gitform:v$version" --version
+          docker run --rm --entrypoint sh "ghcr.io/kimata1007/gitform:v$version" -c '! command -v gh'
           helm lint charts/gitform --set-string tag="v$version"
           helm template gitform charts/gitform --set-string tag="v$version" > /tmp/gitform.yaml
           helm package charts/gitform --version "$version" --app-version "v$version" --destination dist

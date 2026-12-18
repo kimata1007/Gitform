@@ -15,16 +15,24 @@ import (
 	httpadapter "github.com/kimata1007/gitform/internal/adapter/http"
 	"github.com/kimata1007/gitform/internal/adapter/sqlite"
 	"github.com/kimata1007/gitform/internal/api"
-	"github.com/kimata1007/gitform/internal/application"
 	"github.com/kimata1007/gitform/internal/application/apply"
 	"github.com/kimata1007/gitform/internal/application/management"
 	"github.com/kimata1007/gitform/internal/application/monitor"
 	"github.com/kimata1007/gitform/internal/application/reconcile"
+	"github.com/kimata1007/gitform/internal/config"
 )
 
 func serve() error {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
+	auth, err := config.GitHubApp()
+	if err != nil {
+		return err
+	}
+	app, err := ghadapter.NewApp(auth.AppID, auth.InstallationID, auth.PrivateKeyFile)
+	if err != nil {
+		return err
+	}
 	store, err := sqlite.OpenUserStore(ctx)
 	if err != nil {
 		return err
@@ -34,15 +42,9 @@ func serve() error {
 			slog.Error("close state store", "error", closeErr)
 		}
 	}()
-	var githubClient application.GitHub
-	gh, authErr := ghadapter.FromGHAuth(ctx)
-	if authErr != nil {
-		slog.Warn("GitHub operations unavailable", "error", authErr)
-	} else {
-		githubClient = gh
-	}
+	githubClient := app.Client()
 	files := filesystem.Adapter{}
-	git := gitadapter.Adapter{}
+	git := gitadapter.Adapter{Tokens: app}
 	applier := &apply.Engine{Files: files, GitHub: githubClient, Store: store}
 	monitorService := &monitor.Service{GitHub: githubClient, Store: store}
 	engine := &reconcile.Service{Apply: applier, Monitor: monitorService, Files: files, Git: git, GitHub: githubClient, Store: store}

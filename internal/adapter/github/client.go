@@ -6,9 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
-	"os/exec"
-	"path"
 	"strconv"
 	"strings"
 	"sync"
@@ -16,21 +13,19 @@ import (
 
 	gh "github.com/google/go-github/v93/github"
 
+	"github.com/kimata1007/gitform/internal/adapter/githubremote"
 	"github.com/kimata1007/gitform/internal/application"
 	"github.com/kimata1007/gitform/internal/domain"
 )
 
 type repoKey struct {
-	owner, name, host string
-	api               *gh.Client
+	owner, name string
 }
 
 type Client struct {
-	api        *gh.Client
-	httpClient *http.Client
-	token      string
-	mu         sync.RWMutex
-	repos      map[domain.RepositoryID]repoKey
+	api   *gh.Client
+	mu    sync.RWMutex
+	repos map[domain.RepositoryID]repoKey
 }
 
 func New(httpClient *http.Client) *Client {
@@ -38,107 +33,69 @@ func New(httpClient *http.Client) *Client {
 		httpClient = &http.Client{Timeout: 30 * time.Second}
 	}
 	api, _ := gh.NewClient(gh.WithHTTPClient(httpClient))
-	return &Client{api: api, httpClient: httpClient, repos: make(map[domain.RepositoryID]repoKey)}
-}
-
-func FromGHAuth(_ context.Context) (*Client, error) {
-	auth := &authTransport{base: http.DefaultTransport, token: ghAuthToken}
-	client := New(&http.Client{Timeout: 30 * time.Second, Transport: auth})
-	return client, nil
-}
-
-func (c *Client) WithToken(token string) *Client {
-	c.token = token
-	c.api, _ = gh.NewClient(gh.WithHTTPClient(c.httpClient), gh.WithAuthToken(token))
-	return c
+	return &Client{api: api, repos: make(map[domain.RepositoryID]repoKey)}
 }
 
 var _ application.GitHub = (*Client)(nil)
 
 func (c *Client) RepositoryID(ctx context.Context, remoteURL string) (domain.RepositoryID, error) {
-	owner, name, host, err := parseRemote(remoteURL)
+	owner, name, _, err := githubremote.Parse(remoteURL)
 	if err != nil {
 		return "", err
 	}
-	client := c.api
-	if host != "github.com" {
-		base := &url.URL{Scheme: "https", Host: host}
-		opts := []gh.ClientOptionsFunc{gh.WithHTTPClient(c.httpClient), gh.WithEnterpriseURLs(base.String(), base.String())}
-		token := c.token
-
-		if token != "" {
-			opts = append(opts, gh.WithAuthToken(token))
-		}
-		var e error
-		client, e = gh.NewClient(opts...)
-		if e != nil {
-			return "", e
-		}
-	}
-	repository, _, err := client.Repositories.Get(ctx, owner, name)
+	repository, _, err := c.api.Repositories.Get(ctx, owner, name)
 	if err != nil {
 		return "", err
+	}
+	if repository.GetID() <= 0 {
+		return "", errors.New("GitHub returned an invalid repository ID")
 	}
 	id := domain.RepositoryID(strconv.FormatInt(repository.GetID(), 10))
-	c.mu.Lock()
-	c.repos[id] = repoKey{owner: owner, name: name, host: host, api: client}
-	c.mu.Unlock()
+	c.remember(id, repoKey{owner: owner, name: name})
 	return id, nil
 }
 
-func ghAuthToken(ctx context.Context, host string) (string, error) {
-	cmd := exec.CommandContext(ctx, "gh", "auth", "token", "--hostname", host)
-	out, err := cmd.Output()
-	if err != nil {
-		return "", fmt.Errorf("GitHub CLI authentication unavailable for %s; run gh auth login --hostname %s", host, host)
-	}
-	token := strings.TrimSpace(string(out))
-	if token == "" {
-		return "", fmt.Errorf("GitHub CLI returned an empty token for %s", host)
-	}
-	return token, nil
+func (c *Client) remember(id domain.RepositoryID, key repoKey) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.repos[id] = key
 }
 
-func parseRemote(value string) (owner, name, host string, err error) {
-	u, parseErr := url.Parse(value)
-	if parseErr == nil && u.Host != "" {
-		parts := strings.Split(strings.Trim(path.Clean(u.Path), "/"), "/")
-		if len(parts) < 2 {
-			return "", "", "", errors.New("remote URL must identify an owner and repository")
-		}
-		return parts[len(parts)-2], strings.TrimSuffix(parts[len(parts)-1], ".git"), u.Hostname(), nil
-	}
-	parts := strings.SplitN(strings.TrimSuffix(value, ".git"), ":", 2)
-	if len(parts) != 2 {
-		return "", "", "", fmt.Errorf("unsupported GitHub remote URL %q", value)
-	}
-	host = strings.TrimPrefix(parts[0], "git@")
-	repo := strings.Split(strings.Trim(parts[1], "/"), "/")
-	if len(repo) < 2 {
-		return "", "", "", errors.New("remote URL must identify an owner and repository")
-	}
-	return repo[len(repo)-2], repo[len(repo)-1], host, nil
-}
-
-func (c *Client) key(id domain.RepositoryID) (repoKey, error) {
+func (c *Client) key(ctx context.Context, id domain.RepositoryID) (repoKey, error) {
 	c.mu.RLock()
 	key, ok := c.repos[id]
 	c.mu.RUnlock()
-	if !ok {
-		return repoKey{}, fmt.Errorf("GitHub repository ID %s has not been resolved in this process", id)
+	if ok {
+		return key, nil
 	}
+
+	// A restarted agent already has the numeric repository ID in SQLite.
+	// Resolve it on demand before monitoring the stored pull request.
+	numericID, err := strconv.ParseInt(string(id), 10, 64)
+	if err != nil || numericID <= 0 {
+		return repoKey{}, errors.New("invalid stored GitHub repository ID")
+	}
+	repository, _, err := c.api.Repositories.GetByID(ctx, numericID)
+	if err != nil {
+		return repoKey{}, err
+	}
+	key = repoKey{owner: repository.GetOwner().GetLogin(), name: repository.GetName()}
+	if repository.GetID() != numericID || key.owner == "" || key.name == "" {
+		return repoKey{}, errors.New("GitHub returned an unexpected repository identity")
+	}
+	c.remember(id, key)
 	return key, nil
 }
 
 func (c *Client) FindPullRequests(ctx context.Context, id domain.RepositoryID, head, base domain.Branch) ([]domain.PullRequestRecord, error) {
-	k, err := c.key(id)
+	k, err := c.key(ctx, id)
 	if err != nil {
 		return nil, err
 	}
 	page := 1
 	out := make([]domain.PullRequestRecord, 0)
 	for {
-		prs, response, err := k.api.PullRequests.List(ctx, k.owner, k.name, &gh.PullRequestListOptions{State: "all", Head: k.owner + ":" + string(head), Base: string(base), ListOptions: gh.ListOptions{PerPage: 100, Page: page}})
+		prs, response, err := c.api.PullRequests.List(ctx, k.owner, k.name, &gh.PullRequestListOptions{State: "all", Head: k.owner + ":" + string(head), Base: string(base), ListOptions: gh.ListOptions{PerPage: 100, Page: page}})
 		if err != nil {
 			return nil, err
 		}
@@ -158,12 +115,12 @@ func (c *Client) FindPullRequests(ctx context.Context, id domain.RepositoryID, h
 }
 
 func (c *Client) GetPullRequest(ctx context.Context, id domain.RepositoryID, prID domain.PullRequestID, number int) (domain.PullRequestRecord, error) {
-	k, err := c.key(id)
+	k, err := c.key(ctx, id)
 	if err != nil {
 		return domain.PullRequestRecord{}, err
 	}
 	if number > 0 {
-		pr, _, getErr := k.api.PullRequests.Get(ctx, k.owner, k.name, number)
+		pr, _, getErr := c.api.PullRequests.Get(ctx, k.owner, k.name, number)
 		if getErr != nil {
 			return domain.PullRequestRecord{}, getErr
 		}
@@ -174,7 +131,7 @@ func (c *Client) GetPullRequest(ctx context.Context, id domain.RepositoryID, prI
 	}
 	page := 1
 	for {
-		prs, response, err := k.api.PullRequests.List(ctx, k.owner, k.name, &gh.PullRequestListOptions{State: "all", ListOptions: gh.ListOptions{PerPage: 100, Page: page}})
+		prs, response, err := c.api.PullRequests.List(ctx, k.owner, k.name, &gh.PullRequestListOptions{State: "all", ListOptions: gh.ListOptions{PerPage: 100, Page: page}})
 		if err != nil {
 			return domain.PullRequestRecord{}, err
 		}
@@ -193,11 +150,11 @@ func (c *Client) GetPullRequest(ctx context.Context, id domain.RepositoryID, prI
 
 func (c *Client) CreatePullRequest(ctx context.Context, id domain.RepositoryID, head, base domain.Branch, title, body string, draft bool) (domain.PullRequestRecord, error) {
 	titleValue, bodyValue := title, body
-	k, err := c.key(id)
+	k, err := c.key(ctx, id)
 	if err != nil {
 		return domain.PullRequestRecord{}, err
 	}
-	pr, _, err := k.api.PullRequests.Create(ctx, k.owner, k.name, gh.CreatePullRequest{Title: &titleValue, Body: &bodyValue, Head: string(head), Base: string(base), Draft: &draft})
+	pr, _, err := c.api.PullRequests.Create(ctx, k.owner, k.name, gh.CreatePullRequest{Title: &titleValue, Body: &bodyValue, Head: string(head), Base: string(base), Draft: &draft})
 	if err != nil {
 		return domain.PullRequestRecord{}, err
 	}
@@ -205,7 +162,7 @@ func (c *Client) CreatePullRequest(ctx context.Context, id domain.RepositoryID, 
 }
 
 func (c *Client) UpdatePullRequest(ctx context.Context, id domain.RepositoryID, current domain.PullRequestRecord, title, body string) error {
-	k, err := c.key(id)
+	k, err := c.key(ctx, id)
 	if err != nil {
 		return err
 	}
@@ -214,13 +171,12 @@ func (c *Client) UpdatePullRequest(ctx context.Context, id domain.RepositoryID, 
 		return err
 	}
 	titleValue, bodyValue := title, body
-	_, _, err = k.api.PullRequests.Edit(ctx, k.owner, k.name, number, &gh.PullRequest{Title: &titleValue, Body: &bodyValue})
+	_, _, err = c.api.PullRequests.Edit(ctx, k.owner, k.name, number, &gh.PullRequest{Title: &titleValue, Body: &bodyValue})
 	return err
 }
 
 func (c *Client) SetDraft(ctx context.Context, id domain.RepositoryID, current domain.PullRequestRecord, draft bool) error {
-	k, err := c.key(id)
-	if err != nil {
+	if _, err := c.key(ctx, id); err != nil {
 		return err
 	}
 	nodeID := string(current.ID)
@@ -231,7 +187,7 @@ func (c *Client) SetDraft(ctx context.Context, id domain.RepositoryID, current d
 	if !draft {
 		mutation = "mutation($id:ID!){markPullRequestReadyForReview(input:{pullRequestId:$id}){pullRequest{id}}}"
 	}
-	return c.graphQL(ctx, k, mutation, map[string]string{"id": nodeID})
+	return c.graphQL(ctx, mutation, map[string]string{"id": nodeID})
 }
 
 func (c *Client) ClosePullRequest(ctx context.Context, id domain.RepositoryID, current domain.PullRequestRecord) error {
@@ -243,7 +199,7 @@ func (c *Client) ReopenPullRequest(ctx context.Context, id domain.RepositoryID, 
 }
 
 func (c *Client) setState(ctx context.Context, id domain.RepositoryID, current domain.PullRequestRecord, state string) error {
-	k, err := c.key(id)
+	k, err := c.key(ctx, id)
 	if err != nil {
 		return err
 	}
@@ -252,7 +208,7 @@ func (c *Client) setState(ctx context.Context, id domain.RepositoryID, current d
 		return err
 	}
 	stateValue := state
-	_, _, err = k.api.PullRequests.Edit(ctx, k.owner, k.name, number, &gh.PullRequest{State: &stateValue})
+	_, _, err = c.api.PullRequests.Edit(ctx, k.owner, k.name, number, &gh.PullRequest{State: &stateValue})
 	return err
 }
 
@@ -264,7 +220,7 @@ func (c *Client) number(p domain.PullRequestRecord) (int, error) {
 }
 
 func (c *Client) ObservePullRequest(ctx context.Context, id domain.RepositoryID, current domain.PullRequestRecord) ([]domain.Event, error) {
-	k, err := c.key(id)
+	k, err := c.key(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -275,7 +231,7 @@ func (c *Client) ObservePullRequest(ctx context.Context, id domain.RepositoryID,
 	events := make([]domain.Event, 0)
 	page := 1
 	for {
-		reviews, response, err := k.api.PullRequests.ListReviews(ctx, k.owner, k.name, number, &gh.ListOptions{PerPage: 100, Page: page})
+		reviews, response, err := c.api.PullRequests.ListReviews(ctx, k.owner, k.name, number, &gh.ListOptions{PerPage: 100, Page: page})
 		if err != nil {
 			return nil, err
 		}
@@ -290,7 +246,7 @@ func (c *Client) ObservePullRequest(ctx context.Context, id domain.RepositoryID,
 	}
 	page = 1
 	for {
-		checks, response, err := k.api.Checks.ListCheckRunsForRef(ctx, k.owner, k.name, string(current.HeadSHA), &gh.ListCheckRunsOptions{ListOptions: gh.ListOptions{PerPage: 100, Page: page}})
+		checks, response, err := c.api.Checks.ListCheckRunsForRef(ctx, k.owner, k.name, string(current.HeadSHA), &gh.ListCheckRunsOptions{ListOptions: gh.ListOptions{PerPage: 100, Page: page}})
 		if err != nil {
 			return nil, err
 		}
@@ -310,28 +266,24 @@ func (c *Client) ObservePullRequest(ctx context.Context, id domain.RepositoryID,
 	return events, nil
 }
 
-func (c *Client) graphQL(ctx context.Context, key repoKey, query string, variables map[string]string) error {
+func (c *Client) graphQL(ctx context.Context, query string, variables map[string]string) error {
 	body, err := json.Marshal(map[string]any{"query": query, "variables": variables})
 	if err != nil {
 		return err
 	}
-	endpoint := "https://api.github.com/graphql"
-	if key.host != "github.com" {
-		endpoint = "https://" + key.host + "/api/graphql"
-	}
-	req, err := key.api.NewRequest(ctx, "POST", endpoint, json.RawMessage(body))
+	req, err := c.api.NewRequest(ctx, "POST", "graphql", json.RawMessage(body))
 	if err != nil {
 		return err
 	}
 	var result struct {
 		Errors []struct{ Message string } `json:"errors"`
 	}
-	_, err = key.api.Do(req, &result)
+	_, err = c.api.Do(req, &result)
 	if err != nil {
 		return err
 	}
 	if len(result.Errors) > 0 {
-		return errors.New(result.Errors[0].Message)
+		return errors.New("GitHub GraphQL mutation failed")
 	}
 	return nil
 }

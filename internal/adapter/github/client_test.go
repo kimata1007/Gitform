@@ -35,10 +35,10 @@ func mockResponse(req *http.Request, status int, header http.Header, body any) *
 func TestFindPullRequestsPaginatesAndFiltersHeadRepository(t *testing.T) {
 	pageCount := 0
 	httpClient := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-		if r.URL.Path == "/api/v3/repos/acme/demo" {
+		if r.URL.Path == "/repos/acme/demo" {
 			return mockResponse(r, 200, nil, map[string]any{"id": 42, "name": "demo", "owner": map[string]any{"login": "acme"}}), nil
 		}
-		if r.URL.Path != "/api/v3/repos/acme/demo/pulls" {
+		if r.URL.Path != "/repos/acme/demo/pulls" {
 			t.Errorf("path=%s", r.URL.Path)
 		}
 		if r.URL.Query().Get("state") != "all" {
@@ -63,7 +63,7 @@ func TestFindPullRequestsPaginatesAndFiltersHeadRepository(t *testing.T) {
 		return mockResponse(r, 200, header, prs), nil
 	})}
 	client := New(httpClient)
-	id, err := client.RepositoryID(context.Background(), "https://github.test/acme/demo.git")
+	id, err := client.RepositoryID(context.Background(), "https://github.com/acme/demo.git")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,10 +82,10 @@ func TestFindPullRequestsPaginatesAndFiltersHeadRepository(t *testing.T) {
 func TestCreatePullRequestUsesDraftAndPersistsIDs(t *testing.T) {
 	var received gh.CreatePullRequest
 	httpClient := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-		if r.URL.Path == "/api/v3/repos/acme/demo" {
+		if r.URL.Path == "/repos/acme/demo" {
 			return mockResponse(r, 200, nil, map[string]any{"id": 42, "name": "demo", "owner": map[string]any{"login": "acme"}}), nil
 		}
-		if r.URL.Path != "/api/v3/repos/acme/demo/pulls" {
+		if r.URL.Path != "/repos/acme/demo/pulls" {
 			t.Errorf("path=%s", r.URL.Path)
 		}
 		if err := json.NewDecoder(r.Body).Decode(&received); err != nil {
@@ -94,7 +94,7 @@ func TestCreatePullRequestUsesDraftAndPersistsIDs(t *testing.T) {
 		return mockResponse(r, 201, nil, mapPR(17, 42, "acme", "feature", "main", "open")), nil
 	})}
 	client := New(httpClient)
-	id, err := client.RepositoryID(context.Background(), "https://github.test/acme/demo.git")
+	id, err := client.RepositoryID(context.Background(), "https://github.com/acme/demo.git")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,11 +115,11 @@ func TestObservePullRequestReportsReviewsAndEveryCheckAttemptState(t *testing.T)
 	httpClient := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		requests[r.URL.Path]++
 		switch r.URL.Path {
-		case "/api/v3/repos/acme/demo":
+		case "/repos/acme/demo":
 			return mockResponse(r, 200, nil, map[string]any{"id": 42, "name": "demo", "owner": map[string]any{"login": "acme"}}), nil
-		case "/api/v3/repos/acme/demo/pulls/17/reviews":
+		case "/repos/acme/demo/pulls/17/reviews":
 			return mockResponse(r, 200, nil, []map[string]any{{"id": 7, "user": map[string]any{"login": "reviewer"}, "state": "APPROVED", "commit_id": "headsha", "submitted_at": "2026-12-10T10:00:00Z"}}), nil
-		case "/api/v3/repos/acme/demo/commits/headsha/check-runs":
+		case "/repos/acme/demo/commits/headsha/check-runs":
 			return mockResponse(r, 200, nil, map[string]any{"total_count": 2, "check_runs": []map[string]any{
 				{"id": 100, "name": "build", "status": "in_progress", "html_url": "https://github.test/runs/100"},
 				{"id": 101, "name": "build", "status": "completed", "conclusion": "success", "html_url": "https://github.test/runs/101"},
@@ -129,7 +129,7 @@ func TestObservePullRequestReportsReviewsAndEveryCheckAttemptState(t *testing.T)
 		}
 	})}
 	client := New(httpClient)
-	id, err := client.RepositoryID(context.Background(), "https://github.test/acme/demo.git")
+	id, err := client.RepositoryID(context.Background(), "https://github.com/acme/demo.git")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +137,7 @@ func TestObservePullRequestReportsReviewsAndEveryCheckAttemptState(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if requests["/api/v3/repos/acme/demo/pulls/17/reviews"] != 1 || requests["/api/v3/repos/acme/demo/commits/headsha/check-runs"] != 1 {
+	if requests["/repos/acme/demo/pulls/17/reviews"] != 1 || requests["/repos/acme/demo/commits/headsha/check-runs"] != 1 {
 		t.Fatalf("request counts=%v", requests)
 	}
 	seenReview, seenRunning, seenSuccess := false, false, false
@@ -171,7 +171,7 @@ func TestRepositoryIDPreservesTypedRateLimitError(t *testing.T) {
 		header.Set("X-RateLimit-Reset", "1796900000")
 		return mockResponse(r, http.StatusForbidden, header, map[string]any{"message": "API rate limit exceeded"}), nil
 	})})
-	_, err := client.RepositoryID(context.Background(), "https://github.test/acme/demo.git")
+	_, err := client.RepositoryID(context.Background(), "https://github.com/acme/demo.git")
 	var rateLimit *gh.RateLimitError
 	if !errors.As(err, &rateLimit) {
 		t.Fatalf("RepositoryID() error=%T %v, want *RateLimitError", err, err)
@@ -182,14 +182,29 @@ func mapPR(number, headRepoID int, owner, head, base, state string) map[string]a
 	return map[string]any{"id": number, "node_id": "PR_node" + strconv.Itoa(number), "number": number, "state": state, "title": "title", "body": "body", "draft": false, "head": map[string]any{"ref": head, "sha": "headsha", "repo": map[string]any{"id": headRepoID, "name": "demo", "owner": map[string]any{"login": owner}}}, "base": map[string]any{"ref": base, "repo": map[string]any{"id": 42, "name": "demo", "owner": map[string]any{"login": "acme"}}}}
 }
 
-func TestParseRemoteURLs(t *testing.T) {
-	for _, remote := range []string{"https://github.com/acme/demo.git", "git@github.com:acme/demo.git"} {
-		owner, name, host, err := parseRemote(remote)
-		if err != nil {
-			t.Fatal(err)
+func TestGetPullRequestResolvesStoredRepositoryIDAfterRestart(t *testing.T) {
+	requests := 0
+	client := New(&http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		switch r.URL.Path {
+		case "/repositories/42":
+			requests++
+			return mockResponse(r, 200, nil, map[string]any{
+				"id": 42, "owner": map[string]string{"login": "acme"}, "name": "demo",
+			}), nil
+		case "/repos/acme/demo/pulls/17":
+			return mockResponse(r, 200, nil, mapPR(17, 42, "acme", "feature", "main", "open")), nil
+		default:
+			t.Errorf("unexpected API request %q", r.URL.Path)
+			return nil, errors.New("unexpected request")
 		}
-		if strings.Join([]string{owner, name, host}, "/") != "acme/demo/github.com" {
-			t.Fatalf("%s parsed as %s/%s %s", remote, owner, name, host)
+	})})
+	for range 2 {
+		pr, err := client.GetPullRequest(context.Background(), "42", "PR_node17", 17)
+		if err != nil || pr.Number != 17 {
+			t.Fatalf("get stored pull request = %+v, %v", pr, err)
 		}
+	}
+	if requests != 1 {
+		t.Fatalf("repository requests = %d, want 1", requests)
 	}
 }

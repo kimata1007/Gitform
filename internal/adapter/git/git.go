@@ -37,6 +37,7 @@ func (e *CommandError) Unwrap() error {
 type Repo struct {
 	Root      string
 	CommonDir string
+	tokens    TokenProvider
 }
 
 type Draft struct {
@@ -64,13 +65,16 @@ func Open(ctx context.Context, path string) (Repo, error) {
 	return Repo{Root: root, CommonDir: filepath.Clean(common)}, nil
 }
 
-type Adapter struct{}
+type Adapter struct {
+	Tokens TokenProvider
+}
 
-func (Adapter) Open(ctx context.Context, path string) (application.GitRepository, error) {
+func (a Adapter) Open(ctx context.Context, path string) (application.GitRepository, error) {
 	r, err := Open(ctx, path)
 	if err != nil {
 		return nil, err
 	}
+	r.tokens = a.Tokens
 	return r, nil
 }
 
@@ -83,11 +87,7 @@ func (r Repo) CommonDirPath() string {
 }
 
 func (r Repo) RemoteURL(ctx context.Context, remote string) (string, error) {
-	b, err := run(ctx, r.Root, nil, nil, "remote", "get-url", "--push", remote)
-	if err != nil {
-		return "", err
-	}
-	return strings.TrimSpace(string(b)), nil
+	return r.pushURL(ctx, remote)
 }
 
 func (r Repo) ExcludePath(ctx context.Context) (string, error) {
@@ -241,19 +241,31 @@ func (r Repo) IsAncestor(ctx context.Context, ancestor, descendant domain.Commit
 	return false, err
 }
 
-func (r Repo) RemoteSHA(ctx context.Context, remote string, branch domain.Branch) (domain.CommitSHA, bool, error) {
+func (r Repo) pushURL(ctx context.Context, remote string) (string, error) {
+	if remote == "" || strings.HasPrefix(remote, "-") || strings.ContainsAny(remote, "\r\n\x00") {
+		return "", errors.New("invalid remote name")
+	}
 	urls, err := run(ctx, r.Root, nil, nil, "remote", "get-url", "--push", "--all", remote)
 	if err != nil {
-		return "", false, fmt.Errorf("remote %q is not configured", remote)
+		return "", fmt.Errorf("remote %q is not configured", remote)
 	}
-	all := strings.Fields(string(urls))
-	if len(all) > 1 {
-		return "", false, fmt.Errorf("remote %q has multiple push URLs", remote)
+	all := strings.Split(strings.TrimSuffix(string(urls), "\n"), "\n")
+	if len(all) != 1 || all[0] == "" {
+		return "", fmt.Errorf("remote %q must have exactly one push URL", remote)
 	}
-	if len(all) == 0 {
-		return "", false, nil
+	return all[0], nil
+}
+
+func (r Repo) RemoteSHA(ctx context.Context, remote string, branch domain.Branch) (domain.CommitSHA, bool, error) {
+	url, err := r.pushURL(ctx, remote)
+	if err != nil {
+		return "", false, err
 	}
-	b, err := run(ctx, r.Root, nil, nil, "ls-remote", "--", all[0], "refs/heads/"+string(branch))
+	return r.remoteSHA(ctx, url, branch)
+}
+
+func (r Repo) remoteSHA(ctx context.Context, url string, branch domain.Branch) (domain.CommitSHA, bool, error) {
+	b, err := r.runRemote(ctx, url, "ls-remote", url, "refs/heads/"+string(branch))
 	if err != nil {
 		return "", false, err
 	}
@@ -265,21 +277,15 @@ func (r Repo) RemoteSHA(ctx context.Context, remote string, branch domain.Branch
 }
 
 func (r Repo) Push(ctx context.Context, remote string, branch domain.Branch, sha domain.CommitSHA) error {
-	if strings.HasPrefix(remote, "-") || strings.ContainsAny(remote, "\r\n\x00") {
-		return fmt.Errorf("invalid remote name")
-	}
-	urls, err := run(ctx, r.Root, nil, nil, "remote", "get-url", "--push", "--all", remote)
-	if err != nil {
-		return fmt.Errorf("remote %q is not configured", remote)
-	}
-	if len(strings.Fields(string(urls))) != 1 {
-		return fmt.Errorf("remote %q must have exactly one push URL", remote)
-	}
-	_, err = run(ctx, r.Root, nil, nil, "push", remote, string(sha)+":refs/heads/"+string(branch))
+	url, err := r.pushURL(ctx, remote)
 	if err != nil {
 		return err
 	}
-	actual, found, err := r.RemoteSHA(ctx, remote, branch)
+	_, err = r.runRemote(ctx, url, "push", remote, string(sha)+":refs/heads/"+string(branch))
+	if err != nil {
+		return err
+	}
+	actual, found, err := r.remoteSHA(ctx, url, branch)
 	if err != nil {
 		return err
 	}

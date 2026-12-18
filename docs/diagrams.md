@@ -50,7 +50,7 @@ Rel(agent, worktree, "対象ファイル取得・固定")
 Rel(agent, db, "操作意図・対応情報・結果を永続化")
 Rel(agent, git, "一時Index・Commit・Ref操作")
 Rel(git, github, "Fast-forward Push")
-Rel(agent, github, "PR操作・CI等の状態取得", "GitHub API")
+Rel(agent, github, "PR操作・CI等の状態取得", "GitHub API / GitHub App")
 ```
 
 一つのAgentが複数の登録済みリポジトリを管理する。YAMLはGit管理外。SQLiteは実状態の正本ではない。
@@ -76,6 +76,7 @@ Container_Boundary(agent, "Gitform Agent") {
     Component(apply, "Apply Engine", "Go", "順序制御・排他・障害復旧")
     Component(ga, "Git Adapter", "Go / Git CLI", "一時Index・Commit・Ref・Push")
     Component(gha, "GitHub Adapter", "Go / HTTPS", "PR操作・リモート状態監視")
+    Component(auth, "GitHub App Authentication", "ghinstallation", "インストールトークンを操作時に発行しメモリ内で再利用")
     Component(store, "State Repository", "Go / SQL", "対応情報・操作意図・結果")
     Component(events, "Event Publisher", "Go", "状態・イベント通知")
 }
@@ -90,6 +91,8 @@ Rel(loader, plans, "宣言取得")
 Rel(loader, reconciler, "検証済み宣言")
 Rel(reconciler, ga, "Git実状態の取得")
 Rel(reconciler, gha, "GitHub実状態の取得")
+Rel(gha, auth, "REST / GraphQL認証")
+Rel(ga, auth, "Git HTTPS認証")
 Rel(reconciler, store, "実行履歴と対応情報")
 Rel(reconciler, apply, "必要な操作")
 Rel(apply, snapshot, "対象コンテンツ取得")

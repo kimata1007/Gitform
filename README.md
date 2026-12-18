@@ -15,4 +15,4 @@ Early design stage.
 
 ## Installation
 
-See [installation and release prerequisites](docs/installation.md). Distribution is not yet verified.
+Run the agent locally, in Docker, or with Helm. The agent uses one GitHub App installation for both Git and GitHub API operations. See [installation and setup](docs/installation.md).

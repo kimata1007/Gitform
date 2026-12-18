@@ -14,8 +14,12 @@ Gitformは既存のGitとGitHubに対する宣言的なコントローラーで�
 - コミットやPRの重複作成を禁止する。結果が不明な操作は安全に停止し、確認前に再作成しない。
 - Gitform固有のID、Trailer、Notesなどを公開するGit履歴に追加しない。コミットメッセージは宣言された内容を使用する。
 - Working Treeや通常のIndexを書き換えず、AIの編集とGit操作を分離する。
-- Git標準機能、既存のGit/GitHub認証、外部CIを利用する。
+- Git標準機能、GitHub App認証、外部CIを利用する。
 - 一つの常駐Agentが登録済みの複数リポジトリを管理する。
+
+## GitHub App認証
+
+Agentは環境変数でApp ID、Installation ID、PEMファイルのパスを受け取る。起動時にPEMを検証し、最初のGitHub操作でインストールトークンを取得する。REST、GraphQL、Git HTTPSは同一の認証インスタンスを使用し、ghinstallationがメモリ内でトークンを再利用・更新する。GitHub.comのGit URLと正規のAPIホストに送信先を限定する。CLIとAgent間の接続には引き続きmTLSを使用する。設定と運用は [installation.md](installation.md) を参照。
 
 ## 宣言ファイル
 

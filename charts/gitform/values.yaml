@@ -6,7 +6,9 @@ tlsSecret: gitform-tls
 dataClaim: gitform-data
 repositoryClaim: gitform-repositories
 
-# Optional existing Secret managed outside Gitform. Never put token values here.
-githubAuth:
-  existingSecret: ""
-  tokenKey: GH_TOKEN
+# Existing Secret managed outside the chart.
+githubApp:
+  existingSecret: gitform-github-app
+  appIDKey: app-id
+  installationIDKey: installation-id
+  privateKeyKey: private-key.pem

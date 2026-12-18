@@ -82,7 +82,7 @@ func (r Repo) pushEnv(ctx context.Context, dir string, env []string) ([]string, 
 	}
 	objects := filepath.Join(r.CommonDir, "objects")
 	if strings.ContainsAny(objects, "\r\n") {
-		return nil, errors.New("Git object directory path contains a newline")
+		return nil, errors.New("object directory path contains a newline")
 	}
 	if err := os.WriteFile(filepath.Join(dir, "objects", "info", "alternates"), []byte(objects+"\n"), 0o600); err != nil {
 		return nil, fmt.Errorf("configure isolated Git object database: %w", err)
@@ -118,7 +118,7 @@ func runIsolated(ctx context.Context, dir string, env []string, args ...string) 
 		// Git/server output is untrusted and may echo the authorization header.
 		var exit *exec.ExitError
 		if errors.As(err, &exit) {
-			return nil, fmt.Errorf("Git exited with status %d", exit.ExitCode())
+			return nil, fmt.Errorf("exit status %d", exit.ExitCode())
 		}
 		return nil, errors.New("could not run Git")
 	}

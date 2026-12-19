@@ -165,3 +165,17 @@ state before taking action after an unknown push or PR creation result.
 
 A live GitHub App deployment, including permission checks, key rotation and
 pod restart, still requires validation with a dedicated test installation.
+
+## Release publication
+
+After tagpr creates a version tag, the CLI workflow stages the archives and
+checksums in a draft GitHub Release while the package workflow pushes the
+Docker image and Helm chart. The final job checks anonymous access to the OCI
+packages, publishes the GitHub Release and checks anonymous access to every
+CLI asset.
+
+For the first release in a new namespace, set the two GHCR packages
+(`gitform` and `charts/gitform`) to **Public** in their GitHub package
+settings. If OCI verification fails due to visibility, correct the package
+settings and rerun the failed job in the same tagpr run. The draft and tagged
+artifacts from the successful jobs are reused.

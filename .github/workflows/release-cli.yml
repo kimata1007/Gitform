@@ -47,7 +47,7 @@ jobs:
           done
           rm dist/gitform
           (cd dist && sha256sum *.tar.gz > SHA256SUMS)
-      - name: Publish draft release
+      - name: Stage CLI assets in a draft release
         if: inputs.tag != ''
         env:
           GH_TOKEN: ${{ github.token }}

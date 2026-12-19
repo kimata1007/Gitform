@@ -1,5 +1,9 @@
 # Changelog
 
+## [v0.0.2](https://github.com/kimata1007/Gitform/compare/v0.0.1...v0.0.2) - 2026-12-19
+
+- Verify and finalize public releases after tagpr by @kimata1007 in https://github.com/kimata1007/Gitform/pull/18
+
 ## [v0.0.1](https://github.com/kimata1007/Gitform/commits/v0.0.1) - 2026-12-18
 
 - docs: introduce Gitform by @kimata1007 in https://github.com/kimata1007/Gitform/pull/1

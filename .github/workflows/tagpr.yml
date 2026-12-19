@@ -23,7 +23,7 @@ jobs:
         uses: Songmu/tagpr@047aec4b6c0ce166f52958b5a97f5a3d927fd65b # v1.22.0
         env:
           GITHUB_TOKEN: ${{ github.token }}
-  publish-cli:
+  stage-cli:
     needs: tagpr
     if: needs.tagpr.outputs.tag != ''
     permissions:
@@ -40,3 +40,35 @@ jobs:
     uses: ./.github/workflows/release-packages.yml
     with:
       tag: ${{ needs.tagpr.outputs.tag }}
+  finalize-release:
+    needs: [tagpr, stage-cli, publish-packages]
+    if: needs.tagpr.outputs.tag != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ needs.tagpr.outputs.tag }}
+    steps:
+      - name: Verify public OCI packages
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          export DOCKER_CONFIG="$(mktemp -d)"
+          trap 'rm -rf "$DOCKER_CONFIG"' EXIT
+
+          docker buildx imagetools inspect --raw "ghcr.io/kimata1007/gitform:$TAG" |
+            jq -e '[.manifests[].platform | select(.os == "linux") | .architecture] | (index("amd64") != null and index("arm64") != null)'
+
+          helm pull oci://ghcr.io/kimata1007/charts/gitform --version "${TAG#v}" \
+            --registry-config "$DOCKER_CONFIG/helm.json" --destination "$DOCKER_CONFIG"
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false
+      - name: Verify public CLI downloads
+        run: |
+          assets="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"
+          for asset in SHA256SUMS gitform-{linux,darwin}-{amd64,arm64}.tar.gz; do
+            curl --fail --silent --show-error --location --range 0-0 --output /dev/null \
+              --retry 4 --retry-all-errors --max-time 30 \
+              "$assets/$asset?verify=$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          done

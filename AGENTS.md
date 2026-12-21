@@ -20,7 +20,6 @@
 - Use contexts for Git/GitHub/process work. Do not log tokens, credential-bearing URLs, or secret contents.
 - Keep YAML strict, reject unsafe paths and symlinks, and verify snapshots immediately before updating refs.
 - Add tests for new behavior and failure boundaries. Run `gofmt`, `go vet ./...`, `go test -race ./...`, and CGO-disabled builds for Linux and macOS architectures before changing CI claims.
-- Keep `docs/architecture.md` and `docs/diagrams.md` consistent. Update both in the same change whenever architecture changes. Distinguish the design specification from implementation status; do not claim unverified behavior is implemented.
 
 ## Go coding style
 
@@ -36,3 +35,12 @@
 - Keep Echo in internal/adapter/http, HTTPS client in internal/client, environment and TLS configuration in internal/config, and API wire types in internal/api.
 - Keep application and domain independent of HTTP, CLI and concrete adapters. Assemble dependencies in cmd/gitform.
 - Prefer cohesive packages, explicit dependencies, KISS and YAGNI. Do not introduce IPC or socket-based transport.
+
+## ドキュメント管理
+
+- 設計ドキュメントは `docs/architecture.md` と `docs/diagrams.md` の2ファイルに限定する。別の設計書、導入手順書、エージェント向け指示書を追加しない。
+- リポジトリ内で作業するエージェントへの指示はルートの `AGENTS.md` に集約する。
+- 設計や仕様を変更する際は、設計書と図を同じ変更で更新し、常に最新の設計と整合させる。変更箇所以外にも矛盾がないか文書全体を確認する。
+- 設計書には決定した設計と、その理解に必要な設計理由を記載する。変更の経緯や検討過程を追記していく形式にはしない。古い記述や図は最新の内容に置き換え、不要になった記述は削除する。
+- 「次期」「旧構成」「変更後」などの時系列に依存した見出しで設計を併記しない。未決定事項は確定した仕様と区別し、未実装の機能を実装済みと説明しない。
+- 日本語の文書は直訳調を避け、自然で明確な技術文書として記述する。

@@ -130,11 +130,11 @@ GlobにGoの `filepath.Glob` を使い、パスはリポジトリ相対とする
 
 ## Reconciliation
 
-Agentはファイル変更通知と定期的な再走査を併用し、登録済みリポジトリの宣言を検証する。Git・GitHubの現在の状態とSQLiteの対応情報を照合し、Commit → Push → PRの順に必要な操作のみ実行する。
+現行Agentは15秒間隔の定期走査で、登録済みリポジトリの宣言を検証する。Git・GitHubの現在の状態とSQLiteの対応情報を照合し、Commit → Push → PRの順に必要な操作のみ実行する。
 
 コミットは配列先頭から処理し、既に確定したコミットを認識してスキップする。最初のpendingまたはエラーで後続のコミットを停止する。Pushがreadyなら確定済みの先頭部分をPushできる。ただし不整合や結果不明の場合は依存する操作も停止する。PR作成には有効なリモートheadが必要。未宣言のPushをPR作成のために暗黙実行しない。
 
-リポジトリ間の処理は並列化し、同じGit共通ディレクトリを共有するWorktreeを含むリポジトリ内の書き込みは直列化する。外部Git操作との競合は期待SHAを用いたRef更新で検知する。Reconciliationの失敗は指数Backoff（15秒から最大5分）で再試行し、宣言ファイル変更時は即時に再走査する。unregisterは同じGit共通ディレクトリの操作ロックを取得してから登録解除する。
+リポジトリ間の処理は並列化し、同じGit共通ディレクトリを共有するWorktreeを含むリポジトリ内の書き込みは直列化する。外部Git操作との競合は期待SHAを用いたRef更新で検知する。現行の監視ループは定期走査で再照合する。unregisterは同じGit共通ディレクトリの操作ロックを取得してから登録解除する。
 
 ## CommitとSnapshot
 
@@ -221,11 +221,11 @@ Agentの既定の待受先は `0.0.0.0:8443`、CLIの既定の接続先は `http
 | --- | --- |
 | 言語 / OS | Go / Linux・macOS |
 | 宣言 | YAML |
-| 監視 | fsnotifyと定期走査 |
+| 監視 | 定期走査 |
 | DB | SQLite |
 | Git / GitHub | Git CLI / GitHub API |
 | CLI通信 | HTTPS / JSON（Echo、mTLS） |
-| 認証 | 既存Git・GitHub認証 |
+| 認証 | GitHub App / mTLS |
 | 配布 | シングルバイナリ、Dockerfile、Helmチャート |
 | ログ | 構造化ログ |
 

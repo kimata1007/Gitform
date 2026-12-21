@@ -361,9 +361,15 @@ func (c splitController) Check(ctx context.Context, _ domain.Repository, doc app
 }
 
 func (c splitController) Apply(ctx context.Context, _ domain.Repository, doc application.PlanDocument, head domain.CommitSHA, local application.GitRepository) error {
-	pack, err := gitadapter.ExportPack(ctx, local, head, 1<<20)
-	if err != nil {
-		return err
+	var pack []byte
+	if head != "" && doc.Plan.Push != nil && doc.Plan.Push.State == domain.PushReady {
+		var err error
+		pack, err = gitadapter.ExportPack(ctx, local, head, 1<<20)
+		if err != nil {
+			return err
+		}
+	} else {
+		head = ""
 	}
 	repo, cleanup, err := gitadapter.ReceivePack(ctx, nil, c.remote, head, pack)
 	if err != nil {
@@ -433,6 +439,17 @@ func TestSplitReconciliationUsesSeparateStoresAndPausesOnClosedPR(t *testing.T) 
 		if err := os.WriteFile(filepath.Join(localRoot, path), []byte(content), 0o600); err != nil {
 			t.Fatal(err)
 		}
+	}
+	runGit(t, localRoot, "branch", "push-only")
+	write(".gitform/push-only.yaml", "version: 1\nbranch: push-only\npush:\n  state: ready\n  remote: origin\n")
+	if err := localService.ReconcileRepository(ctx, localRoot); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := runGit(t, remote, "rev-parse", "refs/heads/push-only"), runGit(t, localRoot, "rev-parse", "refs/heads/push-only"); got != want {
+		t.Fatalf("push-only tip = %s, want %s", got, want)
+	}
+	if err := os.Remove(filepath.Join(localRoot, ".gitform", "push-only.yaml")); err != nil {
+		t.Fatal(err)
 	}
 	write("first", "first")
 	write("second", "second")

@@ -171,16 +171,17 @@ func (s *Service) reconcileLocal(ctx context.Context, repo application.GitReposi
 	}
 	// The controller derives identity from the canonical remote. Persist its
 	// binding locally so removing the declaration cannot bypass the PR gate.
-	remoteName := "origin"
-	if p.Push != nil {
-		remoteName = p.Push.Remote
-	}
-	remote, err := repo.RemoteURL(ctx, remoteName)
-	if err != nil && (p.Push != nil || p.PullRequest != nil) {
-		return err
-	}
-	if remote == "" {
-		remote = registered.RemoteURL
+	remote := registered.RemoteURL
+	if p.Push != nil || remote == "" {
+		remoteName := "origin"
+		if p.Push != nil {
+			remoteName = p.Push.Remote
+		}
+		var err error
+		remote, err = repo.RemoteURL(ctx, remoteName)
+		if err != nil && (p.Push != nil || p.PullRequest != nil) {
+			return err
+		}
 	}
 	if registered.RemoteURL != "" && remote != registered.RemoteURL {
 		return errors.New("configured remote changed after binding the repository")
@@ -213,7 +214,7 @@ func (s *Service) reconcileLocal(ctx context.Context, repo application.GitReposi
 	local := doc
 	local.Plan.Push = nil
 	local.Plan.PullRequest = nil
-	if err = s.reconcilePlan(ctx, repo, registered, local, false, nil); err != nil {
+	if err := s.reconcilePlan(ctx, repo, registered, local, false, nil); err != nil {
 		return err
 	}
 	if remote == "" || (p.Push == nil && p.PullRequest == nil) {
@@ -230,7 +231,7 @@ func (s *Service) reconcileLocal(ctx context.Context, repo application.GitReposi
 	if recorded && (!exists || head != confirmed) {
 		return errors.New("managed branch changed before remote submission")
 	}
-	if !recorded {
+	if !exists || (!recorded && len(p.Commits) != 0) {
 		head = ""
 	}
 	docs, err := s.Files.Discover(ctx, repo.RootPath())
@@ -309,17 +310,19 @@ func (s *Service) reconcilePlan(ctx context.Context, repo application.GitReposit
 	for _, c := range p.Commits {
 		declaredIDs[c.ID] = true
 	}
-	status, err := s.Store.Status(ctx, repo.RootPath())
-	if err != nil {
-		return err
-	}
-	for _, planStatus := range status.Plans {
-		if planStatus.Branch != p.Branch {
-			continue
+	if len(p.Commits) != 0 {
+		status, err := s.Store.Status(ctx, repo.RootPath())
+		if err != nil {
+			return err
 		}
-		for _, commitStatus := range planStatus.Commits {
-			if !declaredIDs[commitStatus.ID] {
-				return fmt.Errorf("completed commit %q was removed from its declaration", commitStatus.ID)
+		for _, planStatus := range status.Plans {
+			if planStatus.Branch != p.Branch {
+				continue
+			}
+			for _, commitStatus := range planStatus.Commits {
+				if !declaredIDs[commitStatus.ID] {
+					return fmt.Errorf("completed commit %q was removed from its declaration", commitStatus.ID)
+				}
 			}
 		}
 	}

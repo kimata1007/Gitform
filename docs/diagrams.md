@@ -248,13 +248,17 @@ sequenceDiagram
     participant C as コントローラー
     participant G as GitHub
     U->>L: YAMLで操作を宣言
-    L->>C: checkでGitHubリポジトリIDと宣言を送信
+    L->>C: checkでリポジトリの識別情報と宣言を送信
+    opt 旧構成のPRの識別情報がある
+        L->>C: 保存済みPRの識別情報を送信
+        C->>G: PRの同一性を確認して監視を引き継ぐ
+    end
     C->>G: PR・リモートの状態を確認
     C-->>L: 操作可否と状態
     alt 操作可能かつコミットがready
         L->>L: 操作意図を記録
         L->>L: 一時インデックスでコミットを作成
-        L->>L: 予定SHAを記録し参照を更新
+        L->>L: 予定SHAを記録し、対象を再検証して参照を更新
         L->>L: 完了を記録
         L->>C: applyで確定済みSHA・Git pack・宣言を送信
         opt プッシュがready

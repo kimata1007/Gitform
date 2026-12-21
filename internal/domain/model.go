@@ -100,6 +100,7 @@ type SnapshotFile struct {
 
 type Snapshot struct {
 	DeclarationSHA256 [32]byte
+	Patterns          []string
 	Files             []SnapshotFile
 }
 
@@ -124,6 +125,12 @@ type ExecutedCommit struct {
 	Tree        TreeSHA
 	Parent      CommitSHA
 	Fingerprint string
+}
+
+type PullRequestIdentity struct {
+	ID     PullRequestID
+	Number int
+	Base   Branch
 }
 
 type PullRequestRecord struct {

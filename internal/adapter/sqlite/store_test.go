@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/kimata1007/gitform/internal/application"
 	"github.com/kimata1007/gitform/internal/domain"
 )
 
@@ -157,5 +158,37 @@ func TestLegacyDatabaseMigrationPreservesCommitAndPR(t *testing.T) {
 	pr, found, err := s.PullRequest(ctx, "/repo", "feature")
 	if err != nil || !found || pr.ID != "PR_node" || pr.Number != 3 {
 		t.Fatalf("PR after migration=(%+v,%v,%v)", pr, found, err)
+	}
+}
+
+func TestCompleteReopenConsumesIntentAtomically(t *testing.T) {
+	ctx := context.Background()
+	s, err := Open(ctx, filepath.Join(t.TempDir(), "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	const key = "42"
+	const branch = "feature"
+	doc := application.PlanDocument{Plan: domain.Plan{Branch: branch, PullRequest: &domain.PullRequest{State: domain.PROpen}}, ReopenIntent: true}
+	if err := s.SavePlan(ctx, key, doc); err != nil {
+		t.Fatal(err)
+	}
+	pr := domain.PullRequestRecord{RepositoryID: key, HeadRepositoryID: key, Head: branch, Base: "main", ID: "PR_1", Number: 1, State: "open"}
+	id, err := s.BeginOperation(ctx, domain.Operation{
+		RepositoryPath: key, Branch: branch, Kind: domain.OperationPullRequestReopen, Target: string(pr.ID), Expected: "closed",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PlanOperation(ctx, id, "open"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CompletePullRequest(ctx, id, pr); err != nil {
+		t.Fatal(err)
+	}
+	intent, err := s.PullRequestReopenIntent(ctx, key, branch)
+	if err != nil || intent {
+		t.Fatalf("reopen intent after completion = %t, err = %v", intent, err)
 	}
 }

@@ -159,14 +159,22 @@ func DecodePlan(path string, b []byte) (LoadedPlan, error) {
 	return LoadedPlan{Plan: p, Path: path, Bytes: b, Hash: hex.EncodeToString(sum[:])}, nil
 }
 
+func validateTarget(name string) error {
+	if filepath.IsAbs(name) || filepath.Clean(name) != name || name == "." || name == "" || strings.ContainsRune(name, 0) {
+		return fmt.Errorf("unsafe file path %q", name)
+	}
+	for _, part := range strings.Split(filepath.ToSlash(name), "/") {
+		if part == ".." || strings.EqualFold(part, ".git") || strings.EqualFold(part, ".gitform") {
+			return fmt.Errorf("unsafe or managed file path %q", name)
+		}
+	}
+	return nil
+}
+
 func validatePaths(root string, paths []string) error {
 	for _, name := range paths {
-		if filepath.IsAbs(name) || filepath.Clean(name) != name || name == "." || name == ".." || strings.HasPrefix(name, ".."+string(filepath.Separator)) {
-			return fmt.Errorf("unsafe file path %q", name)
-		}
-		slash := filepath.ToSlash(name)
-		if slash == ".gitform" || strings.HasPrefix(slash, ".gitform/") {
-			return fmt.Errorf(".gitform files cannot be committed")
+		if err := validateTarget(name); err != nil {
+			return err
 		}
 		matches, err := filepath.Glob(filepath.Join(root, name))
 		if err != nil {
@@ -183,8 +191,8 @@ func validatePaths(root string, paths []string) error {
 			if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 				return fmt.Errorf("pattern escapes repository: %q", name)
 			}
-			if strings.HasPrefix(filepath.ToSlash(rel), ".gitform/") {
-				return fmt.Errorf(".gitform files cannot be committed")
+			if err := validateTarget(rel); err != nil {
+				return err
 			}
 			cursor := root
 			for _, part := range strings.Split(rel, string(filepath.Separator)) {
@@ -224,28 +232,10 @@ func Snapshot(ctx context.Context, l LoadedPlan, root string, commit domain.Comm
 	if !bytes.Equal(decl, l.Bytes) {
 		return domain.Snapshot{}, ErrSnapshotChanged
 	}
-	set := map[string]struct{}{}
-	for _, pattern := range commit.Files {
-		matches, err := filepath.Glob(filepath.Join(root, pattern))
-		if err != nil {
-			return domain.Snapshot{}, err
-		}
-		if len(matches) == 0 && !strings.ContainsAny(pattern, "*?[") {
-			matches = []string{filepath.Join(root, pattern)}
-		}
-		for _, match := range matches {
-			rel, err := filepath.Rel(root, match)
-			if err != nil {
-				return domain.Snapshot{}, err
-			}
-			set[filepath.ToSlash(rel)] = struct{}{}
-		}
+	paths, err := snapshotPaths(root, commit.Files)
+	if err != nil {
+		return domain.Snapshot{}, err
 	}
-	paths := make([]string, 0, len(set))
-	for name := range set {
-		paths = append(paths, name)
-	}
-	slices.Sort(paths)
 	files := make([]domain.SnapshotFile, 0, len(paths))
 	for _, name := range paths {
 		if err := ctx.Err(); err != nil {
@@ -275,11 +265,43 @@ func Snapshot(ctx context.Context, l LoadedPlan, root string, commit domain.Comm
 		file.SHA256 = sha256.Sum256(data)
 		files = append(files, file)
 	}
-	snapshot := domain.Snapshot{DeclarationSHA256: declHash, Files: files}
+	snapshot := domain.Snapshot{DeclarationSHA256: declHash, Patterns: slices.Clone(commit.Files), Files: files}
 	if err = VerifySnapshot(ctx, root, l, snapshot); err != nil {
 		return domain.Snapshot{}, err
 	}
 	return snapshot, nil
+}
+
+func snapshotPaths(root string, patterns []string) ([]string, error) {
+	set := map[string]struct{}{}
+	for _, pattern := range patterns {
+		if err := validateTarget(pattern); err != nil {
+			return nil, err
+		}
+		matches, err := filepath.Glob(filepath.Join(root, pattern))
+		if err != nil {
+			return nil, err
+		}
+		if len(matches) == 0 && !strings.ContainsAny(pattern, "*?[") {
+			matches = []string{filepath.Join(root, pattern)}
+		}
+		for _, match := range matches {
+			rel, err := filepath.Rel(root, match)
+			if err != nil {
+				return nil, err
+			}
+			if err := validateTarget(rel); err != nil {
+				return nil, err
+			}
+			set[filepath.ToSlash(rel)] = struct{}{}
+		}
+	}
+	paths := make([]string, 0, len(set))
+	for name := range set {
+		paths = append(paths, name)
+	}
+	slices.Sort(paths)
+	return paths, nil
 }
 
 func VerifySnapshot(ctx context.Context, root string, loaded LoadedPlan, snapshot domain.Snapshot) error {
@@ -299,6 +321,18 @@ func VerifySnapshot(ctx context.Context, root string, loaded LoadedPlan, snapsho
 	}
 	if !bytes.Equal(declaration, loaded.Bytes) || sha256.Sum256(declaration) != snapshot.DeclarationSHA256 {
 		return ErrSnapshotChanged
+	}
+	paths, err := snapshotPaths(root, snapshot.Patterns)
+	if err != nil {
+		return err
+	}
+	if len(paths) != len(snapshot.Files) {
+		return ErrSnapshotChanged
+	}
+	for i, path := range paths {
+		if path != snapshot.Files[i].Path {
+			return ErrSnapshotChanged
+		}
 	}
 	for _, file := range snapshot.Files {
 		if err := ctx.Err(); err != nil {
@@ -358,7 +392,7 @@ func readNoFollow(ctx context.Context, root, relative string) ([]byte, os.FileMo
 		opened = append(opened, fd)
 		parentFD = fd
 	}
-	fd, err := unix.Openat(parentFD, parts[len(parts)-1], unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+	fd, err := unix.Openat(parentFD, parts[len(parts)-1], unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, 0, false, err
 	}

@@ -6,6 +6,39 @@
 
 Gitformは既存のGitとGitHubに対する宣言的なコントローラーである。AIエージェントや開発者はコードを編集し、YAMLにコミット、Push、PRの望ましい状態を記述する。登録先のGitform Agentが非同期に操作を実行する。AIの実装をGit操作やネットワーク待ちで中断させないことを目的とする。
 
+## 次期アーキテクチャ：Local Agent / Remote Controller（設計方針・未実装）
+
+### 課題と背景
+
+現行のAgentはCommit、Push、PR管理を一つのプロセスで実行する。CLIが別ホストのAgentに接続する場合、CLIは作業ディレクトリの絶対パスを送り、Agentは自身のファイルシステムでそのパスを参照する。このため、すべての操作をリモートサーバーに集約するには、未コミットの変更、宣言YAML、Gitメタデータを含む各開発環境のリポジトリを同じ絶対パスで共有する必要がある。独立した開発マシンやコンテナではこの前提を一般に満たせず、共有ストレージを必須にすることは現実的ではない。
+
+### 決定
+
+ローカルファイルに依存する処理をLocal Agentに、GitHubとの通信を伴う処理をRemote Controllerに分離する。両者は共有ファイルシステムや同一絶対パスを必要としない。
+
+```mermaid
+flowchart TD
+  A[AI / Developer] --> W[Local Working Tree / YAML]
+  W --> L[Local Agent: Commit]
+  L -->|Git objects and desired state| R[Remote Controller: Push / PR / CI monitoring]
+  R --> G[GitHub]
+  R -->|Status and events| L
+```
+
+| コンポーネント | 責務 |
+| --- | --- |
+| Local Agent | ローカルリポジトリの登録、宣言の読み込み・検証、対象ファイル取得、Commit生成、ローカル状態管理 |
+| Remote Controller | Gitデータと宣言の受信、Push、PR管理、CI・Review監視、リモート状態管理、GitHub App認証 |
+
+Remote Controllerはローカルの絶対パスを識別子として使用せず、リポジトリ識別子・ブランチ・Commit SHAなどで対象を管理する。必要なGit Objectを受信または取得し、Working Treeを共有せずにPushできる構成とする。GitHub Appの秘密鍵はRemote Controller側に配置する方針とする。
+
+### 未決定事項と対象外
+
+- Git Objectの転送形式、通信API、認証・認可、再送・重複排除、親Commitの同期、両側の状態管理と障害復旧の詳細は別途設計する。
+- PRのClose/Mergeによる停止など、現行の安全性と操作順序を分離後も維持する必要がある。
+- Snapshot取得時の整合性および確定方式の変更は今回の対象外とする。責務分離だけで複数ファイルの原子的Snapshotが保証されるわけではない。
+- 本節は将来の設計方針であり、以下に記載する現行の単一Agent実装、API、デプロイ手順を変更するものではない。
+
 ## 設計原則
 
 - 宣言されていない操作は実行しない。宣言の削除によって過去の操作を取り消さない。
@@ -125,7 +158,7 @@ Pushは明示的にreadyのときのみ行う。リモートRefを取得して�
 
 ## GitHub監視とPR管理
 
-GitHub側のPR、リモートRef、CIチェック、Reviewの状態を定期取得する。GitHub操作にはgo-githubを使い、既存の `gh` CLI認証トークンをContext付きで読み込む。既存のPRはタイトルではなくRepository ID、head/base、head repository ID、PR node ID・番号により識別する。PR検索は全stateをページングする。PRタイトル・本文変更は既存PRに反映する。作成前はClosed/Mergedを含め検索し、候補が曖昧なら新規作成しない。
+GitHub側のPR、リモートRef、CIチェック、Reviewの状態を定期取得する。GitHub操作にはgo-githubを使い、GitHub Appのインストールトークンを使用する。既存のPRはタイトルではなくRepository ID、head/base、head repository ID、PR node ID・番号により識別する。PR検索は全stateをページングする。PRタイトル・本文変更は既存PRに反映する。作成前はClosed/Mergedを含め検索し、候補が曖昧なら新規作成しない。
 
 人間がGitHubでPRを閉じた場合は自動Applyを停止し、Commit・Pushの前にその状態を照合する。PR宣言を削除しても保存済みPRを監視し、Closed/Mergedなら追加のCommit・Pushを行わない。古い宣言によって勝手に再オープンしない。再オープンは保存済みPRの一致確認に加えて、宣言が明示的にclosedからopen/draftへ変わった場合に限る。Mergedは終端状態とし、再作成しない。
 

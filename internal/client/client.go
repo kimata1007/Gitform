@@ -62,7 +62,7 @@ func send(ctx context.Context, req api.Request, tlsConfig *tls.Config, endpointU
 	}
 	defer func() { _ = result.Body.Close() }()
 	var response api.Response
-	if err := json.NewDecoder(io.LimitReader(result.Body, 1<<20)).Decode(&response); err != nil {
+	if err := json.NewDecoder(io.LimitReader(result.Body, api.MaxResponseSize)).Decode(&response); err != nil {
 		return response, err
 	}
 	if result.StatusCode != http.StatusOK || !response.OK {

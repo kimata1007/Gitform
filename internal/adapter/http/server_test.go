@@ -2,6 +2,7 @@ package http
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -54,5 +55,34 @@ func TestControllerOnlyAcceptsRemoteRoutes(t *testing.T) {
 		if rec.Code != tc.want {
 			t.Errorf("%s: status=%d, want %d", tc.action, rec.Code, tc.want)
 		}
+	}
+}
+
+func TestEventPagesRespectResponseLimit(t *testing.T) {
+	large := strings.Repeat("<", api.MaxResponseSize/8)
+	for _, tc := range []struct {
+		action string
+		prefix []string
+	}{
+		{"events", nil},
+		{"remote-view", []string{`{"plans":[]}`}},
+	} {
+		t.Run(tc.action, func(t *testing.T) {
+			e := actionRouter(func(context.Context, api.Request) api.Response {
+				return api.Response{OK: true, Lines: append(append([]string{}, tc.prefix...), large, large)}
+			}, []string{tc.action})
+			rec := httptest.NewRecorder()
+			e.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/"+tc.action, strings.NewReader(`{"path":"/repo"}`)))
+			if rec.Code != http.StatusOK || rec.Body.Len() > api.MaxResponseSize {
+				t.Fatalf("invalid response: status=%d bytes=%d", rec.Code, rec.Body.Len())
+			}
+			var page api.Response
+			if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil {
+				t.Fatal(err)
+			}
+			if !page.More || len(page.Lines) != len(tc.prefix)+1 || page.Lines[len(tc.prefix)] != large {
+				t.Fatalf("expected one full event and a continuation, got %d lines, more=%t", len(page.Lines), page.More)
+			}
+		})
 	}
 }

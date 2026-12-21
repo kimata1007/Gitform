@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"github.com/kimata1007/gitform/internal/application"
@@ -213,5 +214,32 @@ func TestRecordPullRequestObservationRollsBackWhenEventInsertFails(t *testing.T)
 	persisted, found, err := store.PullRequest(ctx, "42", "feature")
 	if err != nil || !found || persisted != previous {
 		t.Fatalf("PR observation was not rolled back: record=%+v found=%t err=%v", persisted, found, err)
+	}
+}
+
+func TestEventPageUsesExclusiveCursorAndReportsRemainingRows(t *testing.T) {
+	ctx := t.Context()
+	store, err := Open(ctx, filepath.Join(t.TempDir(), "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	for i := range 101 {
+		event := domain.Event{Repository: "42", Branch: "feature", Kind: domain.EventPush, CommitSHA: domain.CommitSHA(strconv.Itoa(i))}
+		if err := store.AppendEvent(ctx, event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first, more, err := store.EventPage(ctx, "42", 0)
+	if err != nil || !more || len(first) != 100 {
+		t.Fatalf("first page: len=%d more=%t err=%v", len(first), more, err)
+	}
+	last, more, err := store.EventPage(ctx, "42", first[len(first)-1].ID)
+	if err != nil || more || len(last) != 1 || last[0].CommitSHA != "100" {
+		t.Fatalf("last page: events=%+v more=%t err=%v", last, more, err)
+	}
+	latest, err := store.LatestRemoteRefs(ctx, "42")
+	if err != nil || latest["feature"].ID != last[0].ID {
+		t.Fatalf("latest remote refs=%+v err=%v", latest, err)
 	}
 }

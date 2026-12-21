@@ -1,6 +1,9 @@
 package api
 
-const MaxPackSize = 32 << 20
+const (
+	MaxPackSize     = 32 << 20
+	MaxResponseSize = 1 << 20
+)
 
 type PriorPullRequest struct {
 	ID     string `json:"id"`
@@ -24,5 +27,6 @@ type Response struct {
 	RepositoryID string   `json:"repository_id,omitempty"`
 	OK           bool     `json:"ok"`
 	Message      string   `json:"message,omitempty"`
+	More         bool     `json:"more,omitempty"`
 	Lines        []string `json:"lines,omitempty"`
 }

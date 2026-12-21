@@ -170,7 +170,7 @@ SQLiteのスキーマはバージョン管理する。エージェントは再�
 
 コントローラーに `GITFORM_GITHUB_APP_ID`、`GITFORM_GITHUB_APP_INSTALLATION_ID`、`GITFORM_GITHUB_APP_PRIVATE_KEY_FILE` を設定し、`gitform controller serve` を実行する。開発環境ではCLI用とコントローラー接続用の証明書を設定してから `gitform agent start` を実行する。管理対象リポジトリ内で `gitform register`、`gitform validate`、`gitform status --json`、`gitform events --follow` を使う。
 
-コントローラーの `POST /api/v1/check` はコミット前にPRの停止条件を照会する。`POST /api/v1/apply` は宣言と必要なGitオブジェクトを受け取り、プッシュとPRを照合する。`POST /api/v1/remote-view` は状態とイベントをページ単位で返す。送信するリポジトリ識別情報はGitHub.comのリモートURLと確認済みのリポジトリIDである。ローカルの絶対パスを送信しない。
+コントローラーの `POST /api/v1/check` はコミット前にPRの停止条件を照会する。`POST /api/v1/apply` は宣言と必要なGitオブジェクトを受け取り、プッシュとPRを照合する。`POST /api/v1/remote-view` は状態とイベントをページ単位で返す。CLIのイベント取得も同様に、応答に続きがある間は最後のイベントIDから読み進める。ページは件数とエンコード後の応答サイズで区切る。送信するリポジトリ識別情報はGitHub.comのリモートURLと確認済みのリポジトリIDである。ローカルの絶対パスを送信しない。
 
 GitHub Appの秘密鍵はコントローラーで管理する。REST、GraphQL、Git HTTPSには同じAppのインストールトークンを使用し、メモリ内で再利用・更新する。接続先はGitHub.comの正規のホストに限定する。認証情報をログに出力しない。
 

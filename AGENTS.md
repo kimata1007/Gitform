@@ -20,7 +20,7 @@
 - Use contexts for Git/GitHub/process work. Do not log tokens, credential-bearing URLs, or secret contents.
 - Keep YAML strict, reject unsafe paths and symlinks, and verify snapshots immediately before updating refs.
 - Add tests for new behavior and failure boundaries. Run `gofmt`, `go vet ./...`, `go test -race ./...`, and CGO-disabled builds for Linux and macOS architectures before changing CI claims.
-- Keep documentation aligned with the implementation and describe unverified behavior as a limitation.
+- Keep `docs/architecture.md` and `docs/diagrams.md` consistent. Update both in the same change whenever architecture changes. Distinguish the design specification from implementation status; do not claim unverified behavior is implemented.
 
 ## Go coding style
 

@@ -6,12 +6,11 @@ Gitform aims to turn YAML declarations into meaningful Git commits, pushes, and 
 
 ## Status
 
-Early design stage.
+The current single-agent implementation is available. The next architecture separates the Local Agent and Remote Controller; see the architecture document for the design and its implementation status.
 
 ## Design
 
 - [Architecture (Japanese)](docs/architecture.md)
-- [C4 and sequence diagrams (Japanese)](docs/diagrams.md)
 
 ## Installation
 

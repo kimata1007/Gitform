@@ -1,19 +1,154 @@
 # Gitformのアーキテクチャ図
 
-[アーキテクチャ設計書](architecture.md) と一体で管理する。設計を変更する際は、対応する図も同じ変更で更新する。図は処理の責務と順序を示すものであり、通信APIの詳細を規定するものではない。
+[architecture.md](architecture.md) と一体で管理する。C4モデルでシステムの構成を示し、配置図、シーケンス図、状態遷移図で動作を補足する。
 
-## システム全体
+## C4 Level 1: System Context
 
 ```mermaid
-flowchart LR
-    U["開発者・AIエージェント"] --> W["作業ツリー・YAML"]
-    U --> CLI["CLI"]
-    CLI --> L["ローカルエージェント"]
-    W --> L
-    L -->|"Gitオブジェクト・宣言"| C["コントローラー"]
-    C -->|"状態・イベント"| L
-    C -->|"プッシュ・PR操作・状態取得"| G["GitHub"]
-    G --- CI["外部CI"]
+C4Context
+title Level 1: Gitform
+Person(user, "Developer", "実装指示・レビュー")
+System_Ext(ai, "AI Agent", "コード編集・YAML宣言")
+System(gitform, "Gitform", "宣言的・非同期Git操作")
+System_Ext(git, "Local Git", "コミット・ブランチ・オブジェクト")
+System_Ext(github, "GitHub", "Git履歴・PR・Review・CI状態")
+System_Ext(ci, "External CI", "ビルド・テストの実行")
+Rel(user, ai, "実装指示")
+Rel(ai, gitform, "宣言の記述・状態取得")
+Rel(user, gitform, "登録・状態確認")
+Rel(gitform, git, "コミット生成・Ref操作")
+Rel(gitform, github, "Push・PR操作・状態監視")
+Rel(user, github, "レビュー・Close・Merge")
+Rel(github, ci, "既存のCI連携")
+```
+
+GitformはCIを実行・管理しない。GitHub側から結果を取得する。
+
+
+## C4 Level 2: Container View
+
+```mermaid
+C4Container
+title Level 2: Gitform
+Person(user, "開発者")
+System_Ext(ai, "AIエージェント")
+System_Ext(github, "GitHub")
+Container_Ext(git, "ローカルGit", "Git CLI", "コミット・参照")
+ContainerDb_Ext(worktree, "作業ツリー", "Filesystem")
+System_Boundary(gitform, "Gitform") {
+    Container(cli, "CLI", "Go", "登録・状態確認")
+    Container(agent, "Local Agent", "Go", "宣言監視・コミット作成")
+    Container(controller, "Controller", "Go", "プッシュ・PR管理・監視")
+    ContainerDb(plans, "宣言ファイル", "YAML")
+    ContainerDb(ldb, "ローカル操作記録", "SQLite")
+    ContainerDb(cdb, "リモート操作記録", "SQLite")
+    ContainerDb(objects, "Gitオブジェクト", "Git")
+}
+Rel(user, cli, "登録・状態確認")
+Rel(ai, worktree, "編集")
+Rel(ai, plans, "宣言")
+Rel(ai, cli, "状態確認")
+Rel(cli, agent, "管理操作", "HTTPS / mTLS")
+Rel(agent, plans, "読み込み")
+Rel(agent, worktree, "ファイル取得")
+Rel(agent, git, "コミット・参照更新")
+Rel(agent, ldb, "操作記録")
+Rel(agent, controller, "宣言・Gitオブジェクト", "HTTPS / mTLS")
+Rel(controller, agent, "状態・イベント")
+Rel(controller, cdb, "操作記録")
+Rel(controller, objects, "オブジェクト保持")
+Rel(controller, github, "プッシュ・PR操作・監視")
+```
+
+## C4 Level 3: Local Agent
+
+```mermaid
+C4Component
+title Level 3: Local Agent
+Container(cli, "CLI", "Go")
+Container(controller, "Controller", "Go")
+ContainerDb(plans, "宣言", "YAML")
+ContainerDb(worktree, "作業ツリー", "Filesystem")
+ContainerDb(db, "操作記録", "SQLite")
+Container(git, "ローカルGit", "Git CLI")
+Container_Boundary(agent, "Local Agent") {
+    Component(api, "HTTPS API", "Go", "CLI受付")
+    Component(registry, "Repository Registry", "Go", "登録管理")
+    Component(watcher, "Plan Watcher", "Go", "定期走査")
+    Component(loader, "Plan Loader / Validator", "Go", "宣言検証")
+    Component(snapshot, "Snapshot / Change Extractor", "Go", "ファイル取得・再検証")
+    Component(reconciler, "Reconciler", "Go", "状態照合")
+    Component(apply, "Apply Engine", "Go", "コミット・排他・復旧")
+    Component(ga, "Git Adapter", "Go", "一時インデックス・参照更新")
+    Component(store, "State Repository", "Go", "操作記録")
+    Component(events, "Event Publisher", "Go", "状態・イベント提供")
+    Component(remote, "Controller Client", "Go", "宣言・オブジェクト転送と状態取得")
+}
+Rel(cli, api, "管理操作")
+Rel(api, registry, "登録・解除")
+Rel(api, events, "状態取得")
+Rel(registry, store, "登録情報")
+Rel(registry, watcher, "監視対象")
+Rel(watcher, loader, "定期走査")
+Rel(loader, plans, "読み込み")
+Rel(loader, reconciler, "検証済み宣言")
+Rel(reconciler, ga, "Git状態取得")
+Rel(reconciler, remote, "停止条件確認")
+Rel(reconciler, store, "実行履歴")
+Rel(reconciler, apply, "操作判断")
+Rel(apply, snapshot, "対象取得")
+Rel(snapshot, worktree, "読み込み・再検証")
+Rel(apply, ga, "コミット")
+Rel(ga, git, "Git操作")
+Rel(apply, store, "操作意図・結果")
+Rel(apply, remote, "Gitオブジェクト・宣言")
+Rel(remote, controller, "通信")
+Rel(remote, events, "リモート状態")
+Rel(apply, events, "実行結果")
+Rel(events, store, "イベント保存")
+Rel(store, db, "永続化")
+```
+
+## C4 Level 3: Controller
+
+```mermaid
+C4Component
+title Level 3: Controller
+Container(agent, "Local Agent", "Go")
+System_Ext(github, "GitHub")
+ContainerDb(db, "操作記録", "SQLite")
+ContainerDb(objects, "Gitオブジェクト", "Git")
+Container_Boundary(controller, "Controller") {
+    Component(api, "HTTPS API", "Go", "宣言・オブジェクト受付")
+    Component(reconciler, "Reconciler", "Go", "状態照合")
+    Component(apply, "Apply Engine", "Go", "プッシュ・PR操作・復旧")
+    Component(monitor, "Monitor", "Go", "CI・レビュー・PR監視")
+    Component(ga, "Git Adapter", "Go", "Gitオブジェクト・プッシュ")
+    Component(gha, "GitHub Adapter", "Go", "PR操作・状態取得")
+    Component(auth, "GitHub App Authentication", "Go", "トークン管理")
+    Component(store, "State Repository", "Go", "操作記録")
+    Component(events, "Event Publisher", "Go", "状態・イベント提供")
+}
+Rel(agent, api, "宣言・オブジェクト・状態取得")
+Rel(api, ga, "オブジェクト受信")
+Rel(api, reconciler, "宣言")
+Rel(api, events, "状態取得")
+Rel(reconciler, store, "実行履歴")
+Rel(reconciler, gha, "PR状態確認")
+Rel(reconciler, apply, "操作判断")
+Rel(apply, ga, "プッシュ")
+Rel(apply, gha, "PR操作")
+Rel(apply, store, "操作意図・結果")
+Rel(monitor, gha, "状態取得")
+Rel(monitor, events, "状態変化")
+Rel(apply, events, "実行結果")
+Rel(events, store, "イベント保存")
+Rel(store, db, "永続化")
+Rel(ga, objects, "Git操作")
+Rel(ga, auth, "Git HTTPS認証")
+Rel(gha, auth, "API認証")
+Rel(ga, github, "プッシュ")
+Rel(gha, github, "API操作")
 ```
 
 ## 配置構成
@@ -52,32 +187,59 @@ flowchart TB
 
 どちらの配置でもコントローラーは作業ツリーを直接参照しない。共有ストレージや絶対パスの一致は不要である。
 
-## 内部構成
+
+## シーケンス: 登録と監視開始
 
 ```mermaid
-flowchart TB
-    subgraph L["ローカルエージェント"]
-        LA["CLI受付・宣言監視"] --> LR["状態照合・操作判断"]
-        LR --> LC["コミット作成"]
-        LC --> LG["Gitアダプター"]
-        LC --> LF["ファイルシステムアダプター"]
-        LR --> LS["操作記録"]
-        LC --> LS
-    end
-    subgraph C["コントローラー"]
-        CA["通信受付"] --> CR["状態照合・操作判断"]
-        CR --> CP["プッシュ・PR管理"]
-        CR --> CM["CI・レビュー監視"]
-        CP --> CG["Git・GitHubアダプター"]
-        CM --> CG
-        CR --> CS["操作記録"]
-        CP --> CS
-        CG --> AUTH["GitHub App認証"]
-    end
-    LR <-->|"宣言・Gitオブジェクト・状態"| CA
+sequenceDiagram
+    actor U as 開発者
+    participant C as CLI
+    participant A as Local Agent
+    participant D as SQLite
+    participant F as リポジトリ
+    U->>C: gitform register
+    C->>A: 作業ディレクトリを登録
+    A->>F: Gitルートと共通ディレクトリ確認
+    A->>F: .gitform作成・ローカル除外設定
+    A->>D: 登録情報を永続化
+    A->>F: 初回走査・監視開始
+    A-->>C: 登録結果
+    C-->>U: 結果表示
 ```
 
-## コミットからプルリクエストまで
+## シーケンス: 宣言と非同期コミット
+
+```mermaid
+sequenceDiagram
+    participant AI as AIエージェント
+    participant F as 作業ツリー・YAML
+    participant A as Local Agent
+    participant C as Controller
+    participant D as SQLite
+    participant G as ローカルGit
+    AI->>F: コード編集・pendingを宣言
+    A->>F: 宣言取得
+    A->>A: コミットを保留
+    AI->>F: 対象変更完成・readyへ変更
+    par AIの実装
+        AI->>F: 後続の実装を継続
+    and Gitformの非同期処理
+        A->>C: 停止条件確認
+        C-->>A: 状態
+        opt 操作可能
+            A->>D: 操作意図を永続化
+            A->>F: 対象ファイル取得・再検証
+            A->>G: 一時インデックス・コミット生成
+            G-->>A: 予定SHA
+            A->>F: 対象を再検証
+            A->>D: 予定SHA・旧参照を永続化
+            A->>G: 期待する旧SHAで参照更新
+            A->>D: 完了記録
+        end
+    end
+```
+
+## シーケンス: 順次コミット・プッシュ・PR
 
 ```mermaid
 sequenceDiagram
@@ -113,7 +275,7 @@ sequenceDiagram
     C-->>L: 状態・イベント
 ```
 
-## GitHubの状態監視
+## シーケンス: GitHub状態監視と通知
 
 ```mermaid
 sequenceDiagram
@@ -135,16 +297,65 @@ sequenceDiagram
     end
 ```
 
-## 障害復旧
+
+## シーケンス: 障害復旧
 
 ```mermaid
-flowchart TD
-    A["再起動・通信障害"] --> B["永続化した操作記録を取得"]
-    B --> C["GitまたはGitHubの状態を照合"]
-    C --> D{"操作結果を確定できるか"}
-    D -->|"完了済み"| E["完了を記録"]
-    D -->|"副作用がないと確認"| F["再試行を判断"]
-    D -->|"結果不明"| G["処理を停止し人による確認を求める"]
+sequenceDiagram
+    participant A as Local Agent
+    participant L as ローカルSQLite
+    participant G as ローカルGit
+    participant C as Controller
+    participant D as コントローラーSQLite
+    participant GH as GitHub
+    C->>D: PR作成意図を永続化
+    C->>GH: PR作成要求
+    Note over C,GH: 応答消失・停止
+    A->>L: 再起動後に未確定操作取得
+    A->>G: 予定SHA・参照を照合
+    C->>D: 再起動後に未確定操作取得
+    C->>GH: 対応PR・リモート参照を照合
+    alt 実行済みと確認
+        C->>D: 完了を記録
+    else 結果不明
+        C->>D: 結果不明として保持
+        C->>C: 再作成せず停止
+    end
+    C-->>A: 状態・イベント
 ```
 
-PR作成の応答が失われた場合は、検索で見つからないことだけを根拠に再作成しない。通信の再送や重複排除の具体的な方式は設計書に従って別途定める。
+PR作成の応答が失われた場合は、検索で見つからないことだけを根拠に再作成しない。
+
+## 状態遷移: YAMLの宣言
+
+```mermaid
+stateDiagram-v2
+    state "Commit / Push" as CP {
+        state "pending" as Pending
+        state "ready" as Ready
+        Pending --> Ready: 実行を許可
+        Ready --> Pending: 以後の実行を保留
+    }
+    state "PR desired state" as PR {
+        state "draft" as Draft
+        state "open" as Open
+        state "closed" as Closed
+        Draft --> Open: 通常PRを希望
+        Open --> Draft: Draft PRを希望
+        Draft --> Closed: Closeを希望
+        Open --> Closed: Closeを希望
+        Closed --> Open: 明示的な再オープン要求
+        Closed --> Draft: 明示的な再オープン要求
+    }
+```
+
+これは望ましい状態の変更を表す。実行済みCommitの取り消しは行わない。GitHubのMergedは実状態の終端であり、YAMLにmergedを追加しない。再オープンは設計書に定めた条件に従う。
+
+## 保証範囲
+
+- 未宣言の操作・Force Push・公開履歴の書き換えは行わない。
+- Gitform固有の管理用IDをコミットや公開履歴に追加しない。
+- 独自VCSや分散トランザクションを設けない。
+- Snapshot整合性、作業ブランチ分離、PRの識別と復旧は実装時の検証対象。
+- C4図の表示はMermaidの対応状況に依存する。[Mermaid C4 diagrams](https://mermaid.js.org/syntax/c4.html)
+

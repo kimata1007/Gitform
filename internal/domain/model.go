@@ -115,6 +115,7 @@ type Repository struct {
 	Path      string
 	CommonDir string
 	GitHubID  RepositoryID
+	RemoteURL string
 }
 
 type ExecutedCommit struct {
@@ -298,9 +299,6 @@ func (p Plan) Validate() error {
 		}
 		if p.PullRequest.Title == "" || p.PullRequest.Base == "" {
 			return &ValidationError{Field: "pr", Err: ErrInvalidValue}
-		}
-		if p.PullRequest.State != PRClosed && (p.Push == nil || p.Push.State != PushReady) {
-			return &ValidationError{Field: "pr", Err: fmt.Errorf("a pull request requires an explicitly ready push: %w", ErrInvalidValue)}
 		}
 	}
 	return nil

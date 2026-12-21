@@ -11,28 +11,18 @@ import (
 
 	"github.com/kimata1007/gitform/internal/adapter/filesystem"
 	gitadapter "github.com/kimata1007/gitform/internal/adapter/git"
-	ghadapter "github.com/kimata1007/gitform/internal/adapter/github"
 	httpadapter "github.com/kimata1007/gitform/internal/adapter/http"
 	"github.com/kimata1007/gitform/internal/adapter/sqlite"
 	"github.com/kimata1007/gitform/internal/api"
 	"github.com/kimata1007/gitform/internal/application/apply"
 	"github.com/kimata1007/gitform/internal/application/management"
-	"github.com/kimata1007/gitform/internal/application/monitor"
 	"github.com/kimata1007/gitform/internal/application/reconcile"
-	"github.com/kimata1007/gitform/internal/config"
+	"github.com/kimata1007/gitform/internal/client"
 )
 
 func serve() error {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	auth, err := config.GitHubApp()
-	if err != nil {
-		return err
-	}
-	app, err := ghadapter.NewApp(auth.AppID, auth.InstallationID, auth.PrivateKeyFile)
-	if err != nil {
-		return err
-	}
 	store, err := sqlite.OpenUserStore(ctx)
 	if err != nil {
 		return err
@@ -42,20 +32,19 @@ func serve() error {
 			slog.Error("close state store", "error", closeErr)
 		}
 	}()
-	githubClient := app.Client()
 	files := filesystem.Adapter{}
-	git := gitadapter.Adapter{Tokens: app}
-	applier := &apply.Engine{Files: files, GitHub: githubClient, Store: store}
-	monitorService := &monitor.Service{GitHub: githubClient, Store: store}
-	engine := &reconcile.Service{Apply: applier, Monitor: monitorService, Files: files, Git: git, GitHub: githubClient, Store: store}
+	git := gitadapter.Adapter{CanonicalRemote: true}
+	applier := &apply.Engine{Files: files, Store: store}
+	engine := &reconcile.Service{Apply: applier, Files: files, Git: git, Store: store, Controller: client.Controller{}}
 	d := management.New(store, files, git, engine)
+	d.UseController(client.Controller{})
 	watchDone := make(chan struct{})
 	go func() {
 		defer close(watchDone)
 		d.Watch(ctx)
 	}()
 	err = httpadapter.Serve(ctx, func(parent context.Context, q api.Request) api.Response {
-		ctx, stop := context.WithTimeout(parent, 30*time.Second)
+		ctx, stop := context.WithTimeout(parent, 95*time.Second)
 		defer stop()
 		var result management.Response
 		switch q.Action {

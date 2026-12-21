@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/kimata1007/gitform/internal/adapter/githubremote"
 	"github.com/kimata1007/gitform/internal/application"
 	"github.com/kimata1007/gitform/internal/domain"
 )
@@ -35,9 +36,10 @@ func (e *CommandError) Unwrap() error {
 }
 
 type Repo struct {
-	Root      string
-	CommonDir string
-	tokens    TokenProvider
+	Root            string
+	CommonDir       string
+	tokens          TokenProvider
+	canonicalRemote bool
 }
 
 type Draft struct {
@@ -66,7 +68,8 @@ func Open(ctx context.Context, path string) (Repo, error) {
 }
 
 type Adapter struct {
-	Tokens TokenProvider
+	Tokens          TokenProvider
+	CanonicalRemote bool
 }
 
 func (a Adapter) Open(ctx context.Context, path string) (application.GitRepository, error) {
@@ -75,6 +78,7 @@ func (a Adapter) Open(ctx context.Context, path string) (application.GitReposito
 		return nil, err
 	}
 	r.tokens = a.Tokens
+	r.canonicalRemote = a.CanonicalRemote
 	return r, nil
 }
 
@@ -87,7 +91,12 @@ func (r Repo) CommonDirPath() string {
 }
 
 func (r Repo) RemoteURL(ctx context.Context, remote string) (string, error) {
-	return r.pushURL(ctx, remote)
+	url, err := r.pushURL(ctx, remote)
+	if err != nil || !r.canonicalRemote {
+		return url, err
+	}
+	_, _, canonical, err := githubremote.Parse(url)
+	return canonical, err
 }
 
 func (r Repo) ExcludePath(ctx context.Context) (string, error) {

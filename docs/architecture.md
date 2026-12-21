@@ -37,7 +37,7 @@ flowchart TD
 - ローカル構成：両者を同じホストで動かし、localhostを介して通信する。
 - 分離構成：開発環境でローカルエージェントを動かし、別のサーバーにコントローラーを配置する。
 
-どちらの構成でも責務と通信の境界は共通とする。共有ストレージや絶対パスの一致を必要としない。プロセスの起動方式や通信APIの詳細は別途定義する。
+どちらの構成でも責務と通信の境界は共通とする。共有ストレージや絶対パスの一致を必要としない。同じバイナリの `gitform agent serve` と `gitform controller serve` で各プロセスを起動する。DockerとHelmはコントローラーを配置する。コントローラーの永続ボリュームにSQLiteを保存する。
 
 ## 設計原則
 
@@ -151,11 +151,26 @@ CIやレビューの結果、PRの状態変化は対象SHAとともにイベン�
 
 副作用の発生前に操作の意図を永続化する。再起動時はコミットSHAと参照、リモートの参照、PRの識別子を照合し、完了済みの操作を繰り返さない。結果を確定できない場合はunknownとして記録し、人による確認を求める。PR作成の応答が失われた場合、検索で見つからないことだけを根拠に再作成しない。
 
-SQLiteのスキーマはバージョン管理する。通信の再送、重複排除、Gitオブジェクトの保持と同期、両者の状態の照合方法は詳細設計で定める。
+SQLiteのスキーマはバージョン管理する。エージェントは再走査のたびにローカルの宣言と確定済みSHAを再確認する。プッシュに必要なGitオブジェクトをGit packとして送り、コントローラーは一時的なbareリポジトリに検証付きで取り込む。処理後にbareリポジトリを破棄する。再送時の重複実行を防ぐため、コントローラーはGitHubのリポジトリIDとブランチで操作記録を参照する。転送は完全なSHA-1形式の履歴を対象とし、圧縮済みpackの上限は32 MiBである。
+
+既存のコミット記録はローカルSQLiteで引き継ぐ。旧構成のリモート操作ジャーナルをコントローラーへ移送する機能は未実装である。旧構成で未確定のリモート操作が残るブランチでは処理を止める。
 
 ## 通信と認証
 
-CLIとローカルエージェント、およびローカルエージェントとコントローラーの通信にはHTTPSと相互TLS認証を用いる方針とする。localhostでの通信も同じ境界を維持する。APIの形式、権限の範囲、証明書の運用は詳細設計で定める。
+両接続でTLS 1.3以降と相互TLS認証を使う。クライアントはサーバー名と証明書を検証する。ローカルエージェントとコントローラーのクライアントCAを分ける。認証されたCLIはローカルエージェントを管理できる。認証されたローカルエージェントはGitHub Appのインストールが許可したリポジトリを操作できる。証明書はこれらの権限を付与する相手にだけ発行する。
+
+| 設定 | CLI ↔ ローカルエージェント | ローカルエージェント ↔ コントローラー |
+| --- | --- | --- |
+| サーバーの既定待受先 | `127.0.0.1:8443` | `127.0.0.1:8444` |
+| 待受先の変更 | `GITFORM_HOST`、`GITFORM_PORT` | `GITFORM_CONTROLLER_HOST`、`GITFORM_CONTROLLER_PORT` |
+| 接続URL | `GITFORM_API_URL` | `GITFORM_CONTROLLER_URL` |
+| サーバー証明書、鍵、クライアントCA | `GITFORM_TLS_CERT_FILE`、`GITFORM_TLS_KEY_FILE`、`GITFORM_TLS_CLIENT_CA_FILE` | `GITFORM_CONTROLLER_TLS_CERT_FILE`、`GITFORM_CONTROLLER_TLS_KEY_FILE`、`GITFORM_CONTROLLER_TLS_CLIENT_CA_FILE` |
+| クライアント証明書、鍵、サーバーCA | `GITFORM_CLIENT_TLS_CERT_FILE`、`GITFORM_CLIENT_TLS_KEY_FILE`、`GITFORM_CLIENT_TLS_CA_FILE` | `GITFORM_CONTROLLER_CLIENT_TLS_CERT_FILE`、`GITFORM_CONTROLLER_CLIENT_TLS_KEY_FILE`、`GITFORM_CONTROLLER_CLIENT_TLS_CA_FILE` |
+| SQLiteパス | `GITFORM_DB_PATH` | `GITFORM_CONTROLLER_DB_PATH` |
+
+コントローラーに `GITFORM_GITHUB_APP_ID`、`GITFORM_GITHUB_APP_INSTALLATION_ID`、`GITFORM_GITHUB_APP_PRIVATE_KEY_FILE` を設定し、`gitform controller serve` を実行する。開発環境ではCLI用とコントローラー接続用の証明書を設定してから `gitform agent start` を実行する。管理対象リポジトリ内で `gitform register`、`gitform validate`、`gitform status --json`、`gitform events --follow` を使う。
+
+コントローラーの `POST /api/v1/check` はコミット前にPRの停止条件を照会する。`POST /api/v1/apply` は宣言と必要なGitオブジェクトを受け取り、プッシュとPRを照合する。`POST /api/v1/remote-view` は状態とイベントをページ単位で返す。送信するリポジトリ識別情報はGitHub.comのリモートURLと確認済みのリポジトリIDである。ローカルの絶対パスを送信しない。
 
 GitHub Appの秘密鍵はコントローラーで管理する。REST、GraphQL、Git HTTPSには同じAppのインストールトークンを使用し、メモリ内で再利用・更新する。接続先はGitHub.comの正規のホストに限定する。認証情報をログに出力しない。
 

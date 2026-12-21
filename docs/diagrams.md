@@ -248,7 +248,7 @@ sequenceDiagram
     participant C as コントローラー
     participant G as GitHub
     U->>L: YAMLで操作を宣言
-    L->>C: 宣言と対象の情報を送信
+    L->>C: checkでGitHubリポジトリIDと宣言を送信
     C->>G: PR・リモートの状態を確認
     C-->>L: 操作可否と状態
     alt 操作可能かつコミットがready
@@ -256,8 +256,9 @@ sequenceDiagram
         L->>L: 一時インデックスでコミットを作成
         L->>L: 予定SHAを記録し参照を更新
         L->>L: 完了を記録
-        L->>C: Gitオブジェクトと宣言を送信
+        L->>C: applyで確定済みSHA・Git pack・宣言を送信
         opt プッシュがready
+            C->>C: 一時bareリポジトリでpackを検証
             C->>C: 操作意図を記録
             C->>G: ファストフォワードでプッシュ
             C->>G: リモートの参照を確認

@@ -340,3 +340,128 @@ func runGit(t *testing.T, dir string, args ...string) string {
 	}
 	return strings.TrimSpace(string(output))
 }
+
+type splitController struct {
+	service *reconcile.Service
+	remote  string
+}
+
+func (c splitController) Check(ctx context.Context, _ domain.Repository, doc application.PlanDocument) (domain.RepositoryID, error) {
+	repo, cleanup, err := gitadapter.ReceivePack(ctx, nil, c.remote, "", nil)
+	if err != nil {
+		return "", err
+	}
+	key := string(c.serviceID())
+	return c.serviceID(), errors.Join(c.service.CheckRemote(ctx, repo, key, c.serviceID(), doc), cleanup())
+}
+
+func (c splitController) Apply(ctx context.Context, _ domain.Repository, doc application.PlanDocument, head domain.CommitSHA, local application.GitRepository) error {
+	pack, err := gitadapter.ExportPack(ctx, local, head, 1<<20)
+	if err != nil {
+		return err
+	}
+	repo, cleanup, err := gitadapter.ReceivePack(ctx, nil, c.remote, head, pack)
+	if err != nil {
+		return err
+	}
+	key := string(c.serviceID())
+	return errors.Join(c.service.ApplyRemote(ctx, repo, key, c.serviceID(), doc), cleanup())
+}
+
+func (splitController) serviceID() domain.RepositoryID {
+	return "42"
+}
+
+func TestSplitReconciliationUsesSeparateStoresAndPausesOnClosedPR(t *testing.T) {
+	ctx := context.Background()
+	localRoot := t.TempDir()
+	remoteRoot := t.TempDir()
+	remote := filepath.Join(remoteRoot, "github.git")
+	runGit(t, remoteRoot, "init", "--bare", "--quiet", remote)
+	runGit(t, localRoot, "init", "--quiet", "--initial-branch=main")
+	runGit(t, localRoot, "config", "user.name", "Gitform test")
+	runGit(t, localRoot, "config", "user.email", "gitform-test@example.invalid")
+	runGit(t, localRoot, "commit", "--allow-empty", "-m", "base")
+	runGit(t, localRoot, "remote", "add", "origin", remote)
+
+	createStore := func(path string) *sqlite.Store {
+		t.Helper()
+		store, err := sqlite.Open(ctx, path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := store.Close(); err != nil {
+				t.Error(err)
+			}
+		})
+		return store
+	}
+	localStore := createStore(filepath.Join(t.TempDir(), "local.db"))
+	remoteStore := createStore(filepath.Join(remoteRoot, "remote.db"))
+	git := gitadapter.Adapter{}
+	repo, err := git.Open(ctx, localRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := localStore.RegisterRepository(ctx, domain.Repository{Path: repo.RootPath(), CommonDir: repo.CommonDirPath()}); err != nil {
+		t.Fatal(err)
+	}
+	files := filesystem.Adapter{}
+	github := &e2eGitHub{requestID: "42", loseCreateResponse: true}
+	remoteService := &reconcile.Service{
+		Apply:   &apply.Engine{GitHub: github, Store: remoteStore},
+		Monitor: &monitor.Service{GitHub: github, Store: remoteStore},
+		GitHub:  github, Store: remoteStore, RemoteOnly: true,
+	}
+	localService := &reconcile.Service{
+		Apply: &apply.Engine{Files: files, Store: localStore},
+		Files: files, Git: git, Store: localStore,
+		Controller: splitController{service: remoteService, remote: remote},
+	}
+
+	if err := os.Mkdir(filepath.Join(localRoot, ".gitform"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	write := func(path, content string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(localRoot, path), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("first", "first")
+	write("second", "second")
+	plan := "version: 1\nbranch: feature\ncommits:\n  - id: first\n    state: ready\n    message: first\n    files: [first]\n  - id: second\n    state: pending\n    message: second\n    files: [second]\npush:\n  state: ready\n  remote: origin\n"
+	const pr = "pr:\n  state: open\n  title: Feature\n  base: main\n"
+	write(".gitform/feature.yaml", plan+pr)
+	if err := localService.ReconcileRepository(ctx, localRoot); err != nil {
+		t.Fatal(err)
+	}
+	commit, found, err := localStore.Commit(ctx, repo.RootPath(), "feature", "first")
+	if err != nil || !found {
+		t.Fatalf("local commit: found=%t err=%v", found, err)
+	}
+	if got := runGit(t, remote, "rev-parse", "refs/heads/feature"); got != string(commit.SHA) {
+		t.Fatalf("remote tip = %s, want %s", got, commit.SHA)
+	}
+	github.headSHA = commit.SHA
+	for range 2 {
+		if err := localService.ReconcileRepository(ctx, localRoot); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if github.createCall != 1 {
+		t.Fatalf("create calls=%d, want 1 after lost response", github.createCall)
+	}
+	github.pr.State = "closed"
+	write(".gitform/feature.yaml", strings.Replace(plan, "state: pending", "state: ready", 1))
+	if err := localService.ReconcileRepository(ctx, localRoot); err == nil || !strings.Contains(err.Error(), "closed pull request") {
+		t.Fatalf("missing controller stop condition: %v", err)
+	}
+	if head, found, err := repo.Ref(ctx, "feature"); err != nil || !found || head != commit.SHA {
+		t.Fatalf("local head changed after closure: %s %t %v", head, found, err)
+	}
+	if _, found, err := localStore.PullRequest(ctx, repo.RootPath(), "feature"); err != nil || found {
+		t.Fatalf("PR should live only in remote store: found=%t err=%v", found, err)
+	}
+}

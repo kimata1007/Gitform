@@ -119,14 +119,27 @@ func Load(ctx context.Context, path, root string) (LoadedPlan, error) {
 	if err := ctx.Err(); err != nil {
 		return LoadedPlan{}, err
 	}
+	doc, err := DecodePlan(path, b)
+	if err != nil {
+		return LoadedPlan{}, err
+	}
+	for i, c := range doc.Plan.Commits {
+		if err := validatePaths(root, c.Files); err != nil {
+			return LoadedPlan{}, fmt.Errorf("%s commits[%d]: %w", path, i, err)
+		}
+	}
+	return doc, nil
+}
+
+func DecodePlan(path string, b []byte) (LoadedPlan, error) {
 	decoder := yaml.NewDecoder(bytes.NewReader(b))
 	decoder.KnownFields(true)
 	var raw yamlPlan
-	if err = decoder.Decode(&raw); err != nil {
+	if err := decoder.Decode(&raw); err != nil {
 		return LoadedPlan{}, fmt.Errorf("parse %s: %w", path, err)
 	}
 	var extra any
-	if err = decoder.Decode(&extra); err != io.EOF {
+	if err := decoder.Decode(&extra); err != io.EOF {
 		return LoadedPlan{}, fmt.Errorf("%s: exactly one YAML document is allowed", path)
 	}
 	p := domain.Plan{Version: raw.Version, Branch: domain.Branch(raw.Branch), Commits: make([]domain.Commit, 0, len(raw.Commits))}
@@ -139,13 +152,8 @@ func Load(ctx context.Context, path, root string) (LoadedPlan, error) {
 	if raw.PR != nil {
 		p.PullRequest = &domain.PullRequest{State: domain.PullRequestState(raw.PR.State), Title: raw.PR.Title, Base: raw.PR.Base, Body: raw.PR.Body}
 	}
-	if err = p.Validate(); err != nil {
+	if err := p.Validate(); err != nil {
 		return LoadedPlan{}, fmt.Errorf("%s: %w", path, err)
-	}
-	for i, c := range p.Commits {
-		if err = validatePaths(root, c.Files); err != nil {
-			return LoadedPlan{}, fmt.Errorf("%s commits[%d]: %w", path, i, err)
-		}
 	}
 	sum := sha256.Sum256(b)
 	return LoadedPlan{Plan: p, Path: path, Bytes: b, Hash: hex.EncodeToString(sum[:])}, nil

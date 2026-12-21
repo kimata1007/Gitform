@@ -15,8 +15,12 @@ import (
 
 type Controller struct{}
 
-func (Controller) Check(ctx context.Context, repo domain.Repository, doc application.PlanDocument) (domain.RepositoryID, error) {
-	response, err := sendController(ctx, api.Request{Action: "check", Repository: repo.RemoteURL, RepositoryID: string(repo.GitHubID), Declaration: doc.Bytes})
+func (Controller) Check(ctx context.Context, repo domain.Repository, doc application.PlanDocument, prior *domain.PullRequestIdentity) (domain.RepositoryID, error) {
+	req := api.Request{Action: "check", Repository: repo.RemoteURL, RepositoryID: string(repo.GitHubID), Declaration: doc.Bytes}
+	if prior != nil {
+		req.PriorPullRequest = &api.PriorPullRequest{ID: string(prior.ID), Number: prior.Number, Base: string(prior.Base)}
+	}
+	response, err := sendController(ctx, req)
 	if err == nil && response.RepositoryID == "" {
 		return "", errors.New("controller did not verify repository identity")
 	}

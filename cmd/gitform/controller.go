@@ -138,6 +138,12 @@ func (s *controllerServer) handle(parent context.Context, req api.Request) api.R
 	if err == nil {
 		err = s.service.Store.RegisterRepository(ctx, domain.Repository{Path: key, GitHubID: id, RemoteURL: remote})
 	}
+	if prior := req.PriorPullRequest; err == nil && prior != nil {
+		if req.Action != "check" || req.RepositoryID == "" {
+			return api.Response{Message: "legacy pull request binding requires an identified repository check"}
+		}
+		err = s.service.AdoptPullRequest(ctx, key, id, doc.Plan.Branch, domain.PullRequestIdentity{ID: domain.PullRequestID(prior.ID), Number: prior.Number, Base: domain.Branch(prior.Base)})
+	}
 	if err == nil {
 		if req.Action == "check" {
 			err = s.service.CheckRemote(ctx, repo, key, id, doc)

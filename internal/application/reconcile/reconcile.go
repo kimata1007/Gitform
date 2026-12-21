@@ -63,37 +63,33 @@ func Decide(plan domain.Plan, observed Observation) Decision {
 			return Decision{Blocked: "pull request was closed externally; change the declaration from closed to open or draft to explicitly reopen it"}
 		}
 	}
-	previous := domain.CommitSHA("")
-	gap := false
+	var previous domain.CommitSHA
+	var next *domain.Commit
 	for i := range plan.Commits {
-		commit := plan.Commits[i]
+		commit := &plan.Commits[i]
 		executed, ok := observed.Commits[commit.ID]
 		if !ok {
-			gap = true
-			if commit.State == domain.CommitPending {
-				d.Pending = true
-				break
+			if next == nil {
+				next = commit
 			}
-			if gap {
-				c := commit
-				d.Actions = append(d.Actions, Action{Kind: domain.OperationCommit, Commit: &c})
-				return d
-			}
-		} else {
-			if gap {
-				return Decision{Blocked: fmt.Sprintf("completed commit %q follows an unexecuted commit", commit.ID)}
-			}
-			if executed.Fingerprint != domain.Fingerprint(commit) {
-				return Decision{Blocked: fmt.Sprintf("completed commit %q was edited", commit.ID)}
-			}
-			if previous != "" && executed.Parent != previous {
-				return Decision{Blocked: "completed commit order changed"}
-			}
-			previous = executed.SHA
+			continue
 		}
+		if next != nil {
+			return Decision{Blocked: fmt.Sprintf("completed commit %q follows an unexecuted commit", commit.ID)}
+		}
+		if executed.Fingerprint != domain.Fingerprint(*commit) {
+			return Decision{Blocked: fmt.Sprintf("completed commit %q was edited", commit.ID)}
+		}
+		if previous != "" && executed.Parent != previous {
+			return Decision{Blocked: "completed commit order changed"}
+		}
+		previous = executed.SHA
 	}
-	if d.Pending {
-		return d
+	if next != nil {
+		if next.State == domain.CommitPending {
+			return Decision{Pending: true}
+		}
+		return Decision{Actions: []Action{{Kind: domain.OperationCommit, Commit: next}}}
 	}
 	if plan.Push != nil && plan.Push.State == domain.PushReady && observed.BranchExists {
 		if observed.RemoteExists && observed.RemoteHead != observed.BranchHead && !observed.RemoteIsAncestor {

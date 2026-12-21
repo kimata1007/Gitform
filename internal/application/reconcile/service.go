@@ -190,7 +190,18 @@ func (s *Service) reconcileLocal(ctx context.Context, repo application.GitReposi
 	}
 	if remote != "" {
 		registered.RemoteURL = remote
-		id, err := s.Controller.Check(ctx, registered, doc)
+		var prior *domain.PullRequestIdentity
+		stored, found, err := s.Store.PullRequest(ctx, key, p.Branch)
+		if err != nil {
+			return err
+		}
+		if found {
+			if stored.RepositoryID != registered.GitHubID {
+				return errors.New("legacy pull request repository ID does not match the registration")
+			}
+			prior = &domain.PullRequestIdentity{ID: stored.ID, Number: stored.Number, Base: stored.Base}
+		}
+		id, err := s.Controller.Check(ctx, registered, doc, prior)
 		if id != "" {
 			registered.GitHubID = id
 			err = errors.Join(err, s.Store.RegisterRepository(ctx, registered))

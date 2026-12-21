@@ -363,6 +363,11 @@ func (s *Store) CompletePullRequest(ctx context.Context, opID int64, p domain.Pu
 		if err := upsertPR(ctx, tx, repo, domain.Branch(branch), p); err != nil {
 			return err
 		}
+		if operationKind == domain.OperationPullRequestReopen {
+			if _, err := tx.ExecContext(ctx, `UPDATE plans SET pr_reopen_intent=0 WHERE repo_path=? AND branch=?`, repo, branch); err != nil {
+				return err
+			}
+		}
 		return finishOperationTx(ctx, tx, opID)
 	})
 }

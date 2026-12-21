@@ -30,20 +30,29 @@ func (d *Service) Watch(ctx context.Context) {
 			return
 		}
 		directories := make([]string, 0, len(repos))
+		worktrees := make(map[string][]string)
 		for _, repo := range repos {
 			directories = append(directories, filepath.Join(repo.Path, ".gitform"))
 			key := repo.CommonDir
 			if key == "" {
 				key = repo.Path
 			}
+			worktrees[key] = append(worktrees[key], repo.Path)
+		}
+		for key, paths := range worktrees {
 			lock := d.lock(key)
 			if !lock.TryLock() {
 				continue
 			}
 			wg.Go(func() {
 				defer lock.Unlock()
-				if err := d.engine.ReconcileRepository(ctx, repo.Path); err != nil {
-					slog.Error("reconcile repository", "error", err)
+				for _, path := range paths {
+					if ctx.Err() != nil {
+						return
+					}
+					if err := d.engine.ReconcileRepository(ctx, path); err != nil {
+						slog.Error("reconcile repository", "error", err)
+					}
 				}
 			})
 		}

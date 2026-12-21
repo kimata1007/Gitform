@@ -7,6 +7,6 @@ Create one YAML declaration per managed branch under `.gitform/` (`.yaml` or `.y
 - Never edit a commit declaration after Gitform has executed it. Add a later commit instead.
 - Push only by setting `push.state: ready`; select an existing remote explicitly.
 - Declare a PR only when it is wanted. PR creation requires an explicitly ready push.
-- Do not use Gitform declarations for `.gitform/`, symlinks, renames, or unsupported file types.
+- Do not use Gitform declarations for `.gitform/`, symlinks or unsupported file types.
 - Check `gitform validate`, `gitform status`, and `gitform events` for validation and asynchronous results. Do not manually repeat an operation that Gitform reports as unknown; ask a human to inspect the Git or GitHub state.
 - Gitform does not undo completed commits, pushes, or PRs when declarations are removed.

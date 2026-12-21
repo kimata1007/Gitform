@@ -1,5 +1,7 @@
 # Installation
 
+> These instructions apply to the current single-agent implementation, not the planned Local Agent / Remote Controller architecture described in [architecture.md](architecture.md).
+
 The CLI targets Linux and macOS on amd64 and arm64. The container targets Linux
 on amd64 and arm64. Set the version to a published release before using the
 installation commands.

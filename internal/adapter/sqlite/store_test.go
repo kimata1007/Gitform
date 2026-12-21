@@ -192,3 +192,26 @@ func TestCompleteReopenConsumesIntentAtomically(t *testing.T) {
 		t.Fatalf("reopen intent after completion = %t, err = %v", intent, err)
 	}
 }
+
+func TestRecordPullRequestObservationRollsBackWhenEventInsertFails(t *testing.T) {
+	ctx := t.Context()
+	store, err := Open(ctx, filepath.Join(t.TempDir(), "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	previous := domain.PullRequestRecord{ID: "PR_1", Number: 1, RepositoryID: "42", HeadRepositoryID: "42", Head: "feature", Base: "main", State: "open"}
+	if err := store.SavePullRequestState(ctx, "42", "feature", previous); err != nil {
+		t.Fatal(err)
+	}
+	observed := previous
+	observed.State = "closed"
+	event := domain.Event{Repository: "42", Branch: "feature", Kind: domain.EventPullRequest, PullRequestID: "PR_1", Payload: "{invalid JSON"}
+	if err := store.RecordPullRequestObservation(ctx, previous, observed, event); err == nil {
+		t.Fatal("accepted invalid event payload")
+	}
+	persisted, found, err := store.PullRequest(ctx, "42", "feature")
+	if err != nil || !found || persisted != previous {
+		t.Fatalf("PR observation was not rolled back: record=%+v found=%t err=%v", persisted, found, err)
+	}
+}

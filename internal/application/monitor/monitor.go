@@ -27,10 +27,8 @@ func (s *Service) Observe(ctx context.Context, repoPath string, repoID domain.Re
 	}
 	if observed.State != current.State || observed.IsDraft != current.IsDraft || observed.HeadSHA != current.HeadSHA || observed.Title != current.Title || observed.Body != current.Body {
 		payload, _ := json.Marshal(map[string]any{"state": observed.State, "draft": observed.IsDraft, "head_sha": observed.HeadSHA, "title_changed": observed.Title != current.Title, "body_changed": observed.Body != current.Body})
-		if err = s.Store.AppendEvent(ctx, domain.Event{Time: time.Now().UTC(), Repository: repoPath, Branch: branch, Kind: domain.EventPullRequest, PullRequestID: observed.ID, PullRequestNumber: observed.Number, CommitSHA: observed.HeadSHA, Payload: string(payload)}); err != nil {
-			return domain.PullRequestRecord{}, err
-		}
-		if err = s.Store.SavePullRequestState(ctx, repoPath, branch, observed); err != nil {
+		event := domain.Event{Time: time.Now().UTC(), Repository: repoPath, Branch: branch, Kind: domain.EventPullRequest, PullRequestID: observed.ID, PullRequestNumber: observed.Number, CommitSHA: observed.HeadSHA, Payload: string(payload)}
+		if err = s.Store.RecordPullRequestObservation(ctx, current, observed, event); err != nil {
 			return domain.PullRequestRecord{}, err
 		}
 	}

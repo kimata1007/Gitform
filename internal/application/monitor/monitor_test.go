@@ -3,8 +3,10 @@ package monitor
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"testing"
 
+	"github.com/kimata1007/gitform/internal/adapter/sqlite"
 	"github.com/kimata1007/gitform/internal/application"
 	"github.com/kimata1007/gitform/internal/domain"
 )
@@ -29,8 +31,9 @@ type observedStore struct {
 	events []domain.Event
 }
 
-func (s *observedStore) SavePullRequestState(_ context.Context, _ string, _ domain.Branch, record domain.PullRequestRecord) error {
+func (s *observedStore) RecordPullRequestObservation(_ context.Context, _ domain.PullRequestRecord, record domain.PullRequestRecord, event domain.Event) error {
 	s.record = record
+	s.events = append(s.events, event)
 	return nil
 }
 
@@ -65,5 +68,35 @@ func TestObservePersistsClosureBeforeRequestingCI(t *testing.T) {
 	}
 	if store.record != observed || len(store.events) != 1 || store.events[0].Kind != domain.EventPullRequest {
 		t.Fatalf("closure was lost on CI outage: record=%+v events=%+v", store.record, store.events)
+	}
+}
+
+func TestObserveKeepsRepeatedTransitionsAtSameSHA(t *testing.T) {
+	ctx := t.Context()
+	store, err := sqlite.Open(ctx, filepath.Join(t.TempDir(), "controller.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	current := domain.PullRequestRecord{ID: "PR_1", Number: 1, RepositoryID: "42", HeadRepositoryID: "42", Head: "feature", Base: "main", State: "open", HeadSHA: "same-sha"}
+	if err := store.SavePullRequestState(ctx, "42", "feature", current); err != nil {
+		t.Fatal(err)
+	}
+	for _, next := range []string{"closed", "open", "closed"} {
+		observed := current
+		observed.State = next
+		service := Service{GitHub: observedGitHub{record: observed}, Store: store}
+		if _, err := service.Observe(ctx, "42", "42", "feature", current); err != nil {
+			t.Fatal(err)
+		}
+		// A stale retry after successful persistence must not emit another event.
+		if _, err := service.Observe(ctx, "42", "42", "feature", current); err != nil {
+			t.Fatal(err)
+		}
+		current = observed
+	}
+	events, err := store.Events(ctx, "42", 0)
+	if err != nil || len(events) != 3 {
+		t.Fatalf("expected three transitions, got %d, err=%v", len(events), err)
 	}
 }

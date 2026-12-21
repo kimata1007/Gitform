@@ -289,7 +289,7 @@ sequenceDiagram
     participant G as GitHub
     loop 定期監視
         C->>G: PRの状態と識別情報を取得
-        C->>C: 対象の一致を確認し、PRの状態変化を記録
+        C->>C: 対象を照合し、PRの状態とイベントを同じSQLiteトランザクションで記録
         C->>G: CI・レビュー・参照の状態を取得
         G-->>C: 状態
         C->>C: 状態とイベントを記録

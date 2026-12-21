@@ -202,15 +202,9 @@ func (s *controllerServer) observe(ctx context.Context, repo domain.Repository) 
 	defer func() {
 		result = errors.Join(result, cleanup())
 	}()
-	events, err := s.service.Store.Events(ctx, repo.Path, 0)
+	lastRef, err := s.service.Store.LatestRemoteRefs(ctx, repo.Path)
 	if err != nil {
 		return err
-	}
-	lastRef := make(map[domain.Branch]domain.Event)
-	for _, event := range events {
-		if event.Kind == domain.EventRemoteRef {
-			lastRef[event.Branch] = event
-		}
 	}
 	var failures []error
 	for _, plan := range status.Plans {

@@ -50,25 +50,25 @@ func sendController(ctx context.Context, req api.Request) (api.Response, error) 
 	return send(ctx, req, tls, config.Env("GITFORM_CONTROLLER_URL", "https://localhost:"+config.Env("GITFORM_CONTROLLER_PORT", "8444")), 90*time.Second)
 }
 
-func (Controller) View(ctx context.Context, repo domain.Repository, after int64) (domain.RepositoryStatus, []domain.Event, error) {
+func (Controller) View(ctx context.Context, repo domain.Repository, after int64) (domain.RepositoryStatus, []domain.Event, bool, error) {
 	var status domain.RepositoryStatus
 	response, err := sendController(ctx, api.Request{Action: "remote-view", Repository: repo.RemoteURL, RepositoryID: string(repo.GitHubID), After: after})
 	if err != nil {
-		return status, nil, err
+		return status, nil, false, err
 	}
 	if len(response.Lines) == 0 {
-		return status, nil, errors.New("controller returned an empty view")
+		return status, nil, false, errors.New("controller returned an empty view")
 	}
 	if err := json.Unmarshal([]byte(response.Lines[0]), &status); err != nil {
-		return status, nil, err
+		return status, nil, false, err
 	}
 	events := make([]domain.Event, 0, len(response.Lines)-1)
 	for _, line := range response.Lines[1:] {
 		var event domain.Event
 		if err := json.Unmarshal([]byte(line), &event); err != nil {
-			return status, nil, err
+			return status, nil, false, err
 		}
 		events = append(events, event)
 	}
-	return status, events, nil
+	return status, events, response.More, nil
 }

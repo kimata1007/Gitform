@@ -66,7 +66,7 @@ func serve() error {
 		case "logs":
 			return api.Response{Message: "logs are available from server output"}
 		}
-		return api.Response{OK: result.OK, Message: result.Message, Lines: result.Lines}
+		return api.Response{OK: result.OK, Message: result.Message, Lines: result.Lines, More: result.More}
 	})
 	cancel()
 	<-watchDone

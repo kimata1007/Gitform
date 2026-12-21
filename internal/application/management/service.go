@@ -15,6 +15,7 @@ type Response struct {
 	OK      bool
 	Message string
 	Lines   []string
+	More    bool
 }
 
 type Service struct {
@@ -34,7 +35,7 @@ type Reconciler interface {
 }
 
 type RemoteView interface {
-	View(context.Context, domain.Repository, int64) (domain.RepositoryStatus, []domain.Event, error)
+	View(context.Context, domain.Repository, int64) (domain.RepositoryStatus, []domain.Event, bool, error)
 }
 
 func (d *Service) UseController(remote RemoteView) {
@@ -57,7 +58,7 @@ func (d *Service) syncRemote(ctx context.Context, path string) (domain.Repositor
 			continue
 		}
 		for {
-			status, events, err := d.remote.View(ctx, repo, d.cursors[path])
+			status, events, more, err := d.remote.View(ctx, repo, d.cursors[path])
 			if err != nil {
 				return status, err
 			}
@@ -71,7 +72,10 @@ func (d *Service) syncRemote(ctx context.Context, path string) (domain.Repositor
 				}
 				d.cursors[path] = event.ID
 			}
-			if len(events) < 100 {
+			if more && len(events) == 0 {
+				return status, errors.New("controller returned an empty nonterminal event page")
+			}
+			if !more {
 				return status, nil
 			}
 		}
@@ -296,7 +300,7 @@ func (d *Service) Events(ctx context.Context, path string, after int64) Response
 	if _, e := d.syncRemote(ctx, repo.RootPath()); e != nil {
 		return fail(e)
 	}
-	events, e := d.store.Events(ctx, repo.RootPath(), after)
+	events, more, e := d.store.EventPage(ctx, repo.RootPath(), after)
 	if e != nil {
 		return fail(e)
 	}
@@ -308,7 +312,7 @@ func (d *Service) Events(ctx context.Context, path string, after int64) Response
 		}
 		lines = append(lines, string(b))
 	}
-	return Response{OK: true, Lines: lines}
+	return Response{OK: true, Lines: lines, More: more}
 }
 
 func fail(e error) Response {

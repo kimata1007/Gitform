@@ -59,6 +59,14 @@ func actionRouter(handler Handler, actions []string) *echo.Echo {
 				}
 			}
 			response := handler(c.Request().Context(), req)
+			if response.OK {
+				switch action {
+				case "events":
+					response = fitEventPage(response, 0)
+				case "remote-view":
+					response = fitEventPage(response, 1)
+				}
+			}
 			if !response.OK {
 				return c.JSON(http.StatusBadRequest, response)
 			}
@@ -66,6 +74,37 @@ func actionRouter(handler Handler, actions []string) *echo.Echo {
 		})
 	}
 	return e
+}
+
+// fitEventPage counts the JSON-encoded strings, including their escaping. The
+// optional status prefix must fit together with at least one pending event.
+func fitEventPage(response api.Response, prefix int) api.Response {
+	envelope := response
+	envelope.More = true
+	envelope.Lines = nil
+	encoded, err := json.Marshal(envelope)
+	if err != nil {
+		return api.Response{Message: err.Error()}
+	}
+	// Reserve space for the lines array keys and brackets, and the final LF.
+	size := len(encoded) + len(`,"lines":[]`) + 1
+	for i, line := range response.Lines {
+		encoded, err := json.Marshal(line)
+		if err != nil {
+			return api.Response{Message: err.Error()}
+		}
+		size += len(encoded) + 1
+		if size <= api.MaxResponseSize {
+			continue
+		}
+		if i <= prefix {
+			return api.Response{Message: "event page cannot fit a status or event in the response limit"}
+		}
+		response.More = true
+		response.Lines = response.Lines[:i]
+		break
+	}
+	return response
 }
 
 func Serve(ctx context.Context, handler Handler) error {

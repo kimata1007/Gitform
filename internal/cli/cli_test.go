@@ -109,3 +109,25 @@ func TestEventsRejectNegativeCursorBeforeHTTP(t *testing.T) {
 		t.Fatalf("negative cursor error=%v, HTTP called=%t", err, called)
 	}
 }
+
+func TestEventsDrainsShortPagesWithoutFollow(t *testing.T) {
+	previous := sendRequest
+	t.Cleanup(func() { sendRequest = previous })
+	var cursors []int64
+	sendRequest = func(_ context.Context, req api.Request) (api.Response, error) {
+		cursors = append(cursors, req.After)
+		switch req.After {
+		case 0:
+			return api.Response{OK: true, More: true, Lines: []string{`{"id":4}`}}, nil
+		case 4:
+			return api.Response{OK: true, Lines: []string{`{"id":9}`}}, nil
+		default:
+			t.Fatalf("unexpected cursor: %d", req.After)
+			return api.Response{}, nil
+		}
+	}
+	output, err := executeCommand(t.Context(), "events")
+	if err != nil || output.String() != "{\"id\":4}\n{\"id\":9}\n" || len(cursors) != 2 {
+		t.Fatalf("events output=%q cursors=%v err=%v", output, cursors, err)
+	}
+}

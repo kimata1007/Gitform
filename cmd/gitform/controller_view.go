@@ -9,15 +9,9 @@ import (
 )
 
 func (s *controllerServer) view(ctx context.Context, key string, after int64) api.Response {
-	events, err := s.service.Store.Events(ctx, key, 0)
+	latest, err := s.service.Store.LatestRemoteRefs(ctx, key)
 	if err != nil {
 		return api.Response{Message: err.Error()}
-	}
-	latest := make(map[domain.Branch]domain.Event)
-	for _, event := range events {
-		if event.Kind == domain.EventRemoteRef || event.Kind == domain.EventPush {
-			latest[event.Branch] = event
-		}
 	}
 	status, err := s.service.Store.Status(ctx, key)
 	if err != nil {
@@ -36,13 +30,9 @@ func (s *controllerServer) view(ctx context.Context, key string, after int64) ap
 			plan.Push = &domain.PushStatus{RemoteSHA: observed.CommitSHA}
 		}
 	}
-	start := 0
-	for start < len(events) && events[start].ID <= after {
-		start++
-	}
-	events = events[start:]
-	if len(events) > 100 {
-		events = events[:100]
+	events, more, err := s.service.Store.EventPage(ctx, key, after)
+	if err != nil {
+		return api.Response{Message: err.Error()}
 	}
 	data, err := json.Marshal(status)
 	if err != nil {
@@ -56,5 +46,5 @@ func (s *controllerServer) view(ctx context.Context, key string, after int64) ap
 		}
 		lines = append(lines, string(data))
 	}
-	return api.Response{OK: true, Lines: lines}
+	return api.Response{OK: true, Lines: lines, More: more}
 }

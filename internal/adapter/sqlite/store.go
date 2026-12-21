@@ -554,8 +554,37 @@ func (s *Store) AppendEvent(ctx context.Context, e domain.Event) error {
 	return err
 }
 
+const selectEvents = `SELECT id,occurred_at,repository,branch,kind,commit_sha,pull_request_id,pull_request_number,ci_state,payload FROM events`
+
 func (s *Store) Events(ctx context.Context, repo string, after int64) ([]domain.Event, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id,occurred_at,repository,branch,kind,commit_sha,pull_request_id,pull_request_number,ci_state,payload FROM events WHERE repository=? AND id>? ORDER BY id`, repo, after)
+	return s.readEvents(ctx, selectEvents+` WHERE repository=? AND id>? ORDER BY id`, repo, after)
+}
+
+func (s *Store) EventPage(ctx context.Context, repo string, after int64) ([]domain.Event, bool, error) {
+	const pageSize = 100
+	events, err := s.readEvents(ctx, selectEvents+` WHERE repository=? AND id>? ORDER BY id LIMIT ?`, repo, after, pageSize+1)
+	if len(events) > pageSize {
+		return events[:pageSize], true, err
+	}
+	return events, false, err
+}
+
+func (s *Store) LatestRemoteRefs(ctx context.Context, repo string) (map[domain.Branch]domain.Event, error) {
+	events, err := s.readEvents(ctx, selectEvents+` WHERE id IN (
+		SELECT MAX(id) FROM events WHERE repository=? AND kind IN (?,?) GROUP BY branch
+	)`, repo, domain.EventRemoteRef, domain.EventPush)
+	if err != nil {
+		return nil, err
+	}
+	latest := make(map[domain.Branch]domain.Event, len(events))
+	for _, event := range events {
+		latest[event.Branch] = event
+	}
+	return latest, nil
+}
+
+func (s *Store) readEvents(ctx context.Context, query string, args ...any) ([]domain.Event, error) {
+	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}

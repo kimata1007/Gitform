@@ -122,7 +122,29 @@ func (s *controllerServer) handle(parent context.Context, req api.Request) api.R
 	if doc.Plan.Push != nil {
 		doc.Plan.Push.Remote = "origin"
 	}
-	repo, closeRepo, err := gitadapter.ReceivePack(ctx, s.tokens, remote, domain.CommitSHA(req.Head), req.Pack)
+	if req.Action == "base" {
+		if doc.Plan.Push == nil || doc.Plan.Push.State != domain.PushReady || req.Head != "" || len(req.Pack) != 0 {
+			return api.Response{Message: "base requires a ready push declaration"}
+		}
+		repo, cleanup, err := gitadapter.ReceivePack(ctx, s.tokens, remote, "", nil)
+		if err != nil {
+			return api.Response{Message: err.Error()}
+		}
+		defer func() { _ = cleanup() }()
+		base, _, err := repo.RemoteSHA(ctx, "origin", doc.Plan.Branch)
+		if err != nil {
+			return api.Response{Message: err.Error()}
+		}
+		return api.Response{OK: true, Base: string(base)}
+	}
+	var bases []domain.CommitSHA
+	if req.Base != "" {
+		if req.Action != "apply" || req.Head == "" {
+			return api.Response{Message: "invalid base"}
+		}
+		bases = append(bases, domain.CommitSHA(req.Base))
+	}
+	repo, closeRepo, err := gitadapter.ReceivePack(ctx, s.tokens, remote, domain.CommitSHA(req.Head), req.Pack, bases...)
 	if err != nil {
 		return api.Response{Message: err.Error()}
 	}

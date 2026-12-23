@@ -27,7 +27,7 @@ func router(handler Handler) *echo.Echo {
 }
 
 func controllerRouter(handler Handler) *echo.Echo {
-	return actionRouter(handler, []string{"check", "apply", "remote-view"})
+	return actionRouter(handler, []string{"check", "base", "apply", "remote-view"})
 }
 
 func actionRouter(handler Handler, actions []string) *echo.Echo {

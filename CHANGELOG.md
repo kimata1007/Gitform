@@ -1,5 +1,20 @@
 # Changelog
 
+## [v0.0.3](https://github.com/kimata1007/Gitform/compare/v0.0.2...v0.0.3) - 2026-12-23
+
+- docs: define Local Agent and Remote Controller architecture by @kimata1007 in https://github.com/kimata1007/Gitform/pull/20
+- ローカルエージェントとコントローラーを分離する by @kimata1007 in https://github.com/kimata1007/Gitform/pull/22
+- 分離アーキテクチャの自己レビューで見つかった不具合を修正する by @kimata1007 in https://github.com/kimata1007/Gitform/pull/23
+- PR再オープン復旧後に許可状態を再取得する by @kimata1007 in https://github.com/kimata1007/Gitform/pull/24
+- Use macOS 15 runner after macOS 26 allocation failures by @kimata1007 in https://github.com/kimata1007/Gitform/pull/32
+- Limit CI and CLI releases to Linux by @kimata1007 in https://github.com/kimata1007/Gitform/pull/33
+- GitHubの既存履歴を利用してGit packを差分転送する by @kimata1007 in https://github.com/kimata1007/Gitform/pull/25
+- Reuse the PR base for new branch Git transfers by @kimata1007 in https://github.com/kimata1007/Gitform/pull/27
+- Reuse remote HEAD for push-only branch transfers by @kimata1007 in https://github.com/kimata1007/Gitform/pull/29
+- Document transfer base negotiation and update sequence diagram by @kimata1007 in https://github.com/kimata1007/Gitform/pull/30
+- Document offline reconciliation behavior by @kimata1007 in https://github.com/kimata1007/Gitform/pull/26
+- Push the verified commit prefix while later commits are pending by @kimata1007 in https://github.com/kimata1007/Gitform/pull/28
+
 ## [v0.0.2](https://github.com/kimata1007/Gitform/compare/v0.0.1...v0.0.2) - 2026-12-19
 
 - Verify and finalize public releases after tagpr by @kimata1007 in https://github.com/kimata1007/Gitform/pull/18

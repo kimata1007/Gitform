@@ -273,6 +273,26 @@ func (r Repo) RemoteSHA(ctx context.Context, remote string, branch domain.Branch
 	return r.remoteSHA(ctx, url, branch)
 }
 
+// RemoteDefaultSHA resolves the remote's HEAD without updating local refs.
+func (r Repo) RemoteDefaultSHA(ctx context.Context, remote string) (domain.CommitSHA, bool, error) {
+	url, err := r.pushURL(ctx, remote)
+	if err != nil {
+		return "", false, err
+	}
+	out, err := r.runRemote(ctx, url, "ls-remote", url, "HEAD")
+	if err != nil {
+		return "", false, err
+	}
+	fields := strings.Fields(string(out))
+	if len(fields) == 0 {
+		return "", false, nil
+	}
+	if len(fields) != 2 || fields[1] != "HEAD" || !sha1ObjectID.MatchString(fields[0]) {
+		return "", false, errors.New("invalid remote HEAD")
+	}
+	return domain.CommitSHA(fields[0]), true, nil
+}
+
 func (r Repo) remoteSHA(ctx context.Context, url string, branch domain.Branch) (domain.CommitSHA, bool, error) {
 	b, err := r.runRemote(ctx, url, "ls-remote", url, "refs/heads/"+string(branch))
 	if err != nil {

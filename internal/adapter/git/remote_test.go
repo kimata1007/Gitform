@@ -142,3 +142,21 @@ esac
 		t.Fatalf("Git commands issued %d times, want 1", calls)
 	}
 }
+
+func TestRemoteDefaultSHA(t *testing.T) {
+	root := initGitRepo(t, false)
+	target := t.TempDir()
+	gitTestRun(t, target, "init", "--bare")
+	gitTestRun(t, root, "remote", "add", "origin", target)
+	repo := Repo{Root: root}
+	if _, found, err := repo.RemoteDefaultSHA(t.Context(), "origin"); err != nil || found {
+		t.Fatalf("empty remote HEAD: found=%t err=%v", found, err)
+	}
+	gitTestRun(t, root, "push", "origin", "HEAD:refs/heads/default")
+	gitTestRun(t, target, "symbolic-ref", "HEAD", "refs/heads/default")
+	want := domain.CommitSHA(gitTestRun(t, root, "rev-parse", "HEAD"))
+	got, found, err := repo.RemoteDefaultSHA(t.Context(), "origin")
+	if err != nil || !found || got != want {
+		t.Fatalf("remote HEAD = %q, %t, %v; want %q", got, found, err, want)
+	}
+}

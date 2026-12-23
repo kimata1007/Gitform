@@ -93,14 +93,20 @@ func transferBase(ctx context.Context, repo application.GitRepository, plan doma
 		return "", err
 	}
 	sha, found, err := repo.RemoteSHA(ctx, "origin", plan.Branch)
-	if err != nil || found || plan.PullRequest == nil {
+	if err != nil || found {
 		return sha, err
 	}
-	base := domain.Branch(plan.PullRequest.Base)
-	if err := repo.ValidateBranch(ctx, base); err != nil {
-		return "", err
+	if plan.PullRequest != nil {
+		base := domain.Branch(plan.PullRequest.Base)
+		if err := repo.ValidateBranch(ctx, base); err != nil {
+			return "", err
+		}
+		sha, found, err = repo.RemoteSHA(ctx, "origin", base)
+		if err != nil || found {
+			return sha, err
+		}
 	}
-	sha, _, err = repo.RemoteSHA(ctx, "origin", base)
+	sha, _, err = repo.RemoteDefaultSHA(ctx, "origin")
 	return sha, err
 }
 

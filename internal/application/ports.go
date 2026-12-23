@@ -31,6 +31,7 @@ type GitRepository interface {
 	CheckedOut(context.Context, domain.Branch) (bool, error)
 	IsAncestor(context.Context, domain.CommitSHA, domain.CommitSHA) (bool, error)
 	RemoteSHA(context.Context, string, domain.Branch) (domain.CommitSHA, bool, error)
+	RemoteDefaultSHA(context.Context, string) (domain.CommitSHA, bool, error)
 	Push(context.Context, string, domain.Branch, domain.CommitSHA) error
 	CreateCommit(context.Context, domain.Branch, string, domain.Snapshot, domain.CommitSHA, bool) (domain.DraftCommit, error)
 	UpdateRef(context.Context, domain.Branch, domain.DraftCommit) error

@@ -260,8 +260,15 @@ sequenceDiagram
         L->>L: 一時インデックスでコミットを作成
         L->>L: 予定SHAを記録し、対象を再検証して参照を更新
         L->>L: 完了を記録
+        opt プッシュがready
+            L->>C: baseで転送基準を照会
+            C->>G: 対象ブランチ・PRベース・HEADを順に確認
+            C-->>L: 基準SHA
+            L->>L: 利用可能な基準履歴を除いてpackを作成
+        end
         L->>C: applyで確定済みSHA・Git pack・宣言を送信
         opt プッシュがready
+            C->>G: 基準履歴を取得
             C->>C: 一時bareリポジトリでpackを検証
             C->>C: 操作意図を記録
             C->>G: ファストフォワードでプッシュ

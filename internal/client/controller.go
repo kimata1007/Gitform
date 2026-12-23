@@ -1,0 +1,70 @@
+package client
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"time"
+
+	gitadapter "github.com/kimata1007/gitform/internal/adapter/git"
+	"github.com/kimata1007/gitform/internal/api"
+	"github.com/kimata1007/gitform/internal/application"
+	"github.com/kimata1007/gitform/internal/config"
+	"github.com/kimata1007/gitform/internal/domain"
+)
+
+type Controller struct{}
+
+func (Controller) Check(ctx context.Context, repo domain.Repository, doc application.PlanDocument) (domain.RepositoryID, error) {
+	response, err := sendController(ctx, api.Request{Action: "check", Repository: repo.RemoteURL, RepositoryID: string(repo.GitHubID), Declaration: doc.Bytes})
+	if err == nil && response.RepositoryID == "" {
+		return "", errors.New("controller did not verify repository identity")
+	}
+	return domain.RepositoryID(response.RepositoryID), err
+}
+
+func (Controller) Apply(ctx context.Context, target domain.Repository, doc application.PlanDocument, head domain.CommitSHA, repo application.GitRepository) error {
+	var pack []byte
+	if doc.Plan.Push != nil && doc.Plan.Push.State == domain.PushReady && head != "" {
+		var err error
+		pack, err = gitadapter.ExportPack(ctx, repo, head, api.MaxPackSize)
+		if err != nil {
+			return err
+		}
+	} else {
+		head = ""
+	}
+	_, err := sendController(ctx, api.Request{Action: "apply", Repository: target.RemoteURL, RepositoryID: string(target.GitHubID), Declaration: doc.Bytes, Head: string(head), Pack: pack})
+	return err
+}
+
+func sendController(ctx context.Context, req api.Request) (api.Response, error) {
+	tls, err := config.ControllerTLSConfig(false)
+	if err != nil {
+		return api.Response{}, err
+	}
+	return send(ctx, req, tls, config.Env("GITFORM_CONTROLLER_URL", "https://localhost:"+config.Env("GITFORM_CONTROLLER_PORT", "8444")), 90*time.Second)
+}
+
+func (Controller) View(ctx context.Context, repo domain.Repository, after int64) (domain.RepositoryStatus, []domain.Event, error) {
+	var status domain.RepositoryStatus
+	response, err := sendController(ctx, api.Request{Action: "remote-view", Repository: repo.RemoteURL, RepositoryID: string(repo.GitHubID), After: after})
+	if err != nil {
+		return status, nil, err
+	}
+	if len(response.Lines) == 0 {
+		return status, nil, errors.New("controller returned an empty view")
+	}
+	if err := json.Unmarshal([]byte(response.Lines[0]), &status); err != nil {
+		return status, nil, err
+	}
+	events := make([]domain.Event, 0, len(response.Lines)-1)
+	for _, line := range response.Lines[1:] {
+		var event domain.Event
+		if err := json.Unmarshal([]byte(line), &event); err != nil {
+			return status, nil, err
+		}
+		events = append(events, event)
+	}
+	return status, events, nil
+}

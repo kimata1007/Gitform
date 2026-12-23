@@ -16,6 +16,7 @@ type Observation struct {
 	PullRequests              []domain.PullRequestRecord
 	PullRequestOutcomeUnknown bool
 	AllowReopen               bool
+	ExistingRemoteMayBeUsed   bool
 }
 
 type Action struct {
@@ -105,7 +106,7 @@ func Decide(plan domain.Plan, observed Observation) Decision {
 	if plan.PullRequest == nil {
 		return d
 	}
-	if plan.PullRequest.State != domain.PRClosed && (plan.Push == nil || plan.Push.State != domain.PushReady) {
+	if plan.PullRequest.State != domain.PRClosed && !observed.ExistingRemoteMayBeUsed && (plan.Push == nil || plan.Push.State != domain.PushReady) {
 		d.Blocked = "pull request requires an explicitly ready push"
 		return d
 	}

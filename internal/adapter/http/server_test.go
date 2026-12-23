@@ -33,3 +33,26 @@ func TestRouter(t *testing.T) {
 		}
 	}
 }
+
+func TestControllerOnlyAcceptsRemoteRoutes(t *testing.T) {
+	e := controllerRouter(func(_ context.Context, req api.Request) api.Response {
+		return api.Response{OK: true, Message: req.Repository}
+	})
+	for _, tc := range []struct {
+		action string
+		body   string
+		want   int
+	}{
+		{"check", `{"repository":"https://github.com/example/test.git"}`, http.StatusOK},
+		{"check", `{"unknown":true}`, http.StatusBadRequest},
+		{"apply", `{}{}`, http.StatusBadRequest},
+		{"register", `{"path":"/tmp/work"}`, http.StatusNotFound},
+		{"stop", `{}`, http.StatusNotFound},
+	} {
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/"+tc.action, strings.NewReader(tc.body)))
+		if rec.Code != tc.want {
+			t.Errorf("%s: status=%d, want %d", tc.action, rec.Code, tc.want)
+		}
+	}
+}

@@ -26,14 +26,14 @@ func (e *Engine) Commit(ctx context.Context, repo application.GitRepository, doc
 	}
 	snapshot, err := e.Files.Snapshot(ctx, repo.RootPath(), doc, c)
 	if err != nil {
-		return e.Store.FailOperation(ctx, opID, domain.OperationFailed, err)
+		return e.fail(ctx, opID, domain.OperationFailed, err)
 	}
 	draft, err := repo.CreateCommit(ctx, doc.Plan.Branch, c.Message, snapshot, head, hasHead)
 	if err != nil {
-		return e.Store.FailOperation(ctx, opID, domain.OperationFailed, err)
+		return e.fail(ctx, opID, domain.OperationFailed, err)
 	}
 	if err = e.Files.VerifySnapshot(ctx, repo.RootPath(), doc, snapshot); err != nil {
-		return e.Store.FailOperation(ctx, opID, domain.OperationFailed, err)
+		return e.fail(ctx, opID, domain.OperationFailed, err)
 	}
 	if err = e.Store.PlanOperation(ctx, opID, string(draft.SHA)); err != nil {
 		return err
@@ -48,9 +48,9 @@ func (e *Engine) Commit(ctx context.Context, repo application.GitRepository, doc
 			return e.Store.CompleteCommit(ctx, opID, executed)
 		}
 		if observeErr == nil && found == hasHead && actual == head {
-			return e.Store.FailOperation(ctx, opID, domain.OperationFailed, err)
+			return e.fail(ctx, opID, domain.OperationFailed, err)
 		}
-		return e.Store.FailOperation(ctx, opID, domain.OperationUnknown, errors.Join(err, observeErr))
+		return e.fail(ctx, opID, domain.OperationUnknown, errors.Join(err, observeErr))
 	}
 	executed := domain.ExecutedCommit{ID: c.ID, SHA: draft.SHA, Tree: draft.Tree, Parent: draft.Parent, Fingerprint: domain.Fingerprint(c)}
 	if err = e.recordEvent(ctx, domain.Event{Repository: repo.RootPath(), Branch: doc.Plan.Branch, Kind: domain.EventCommit, CommitSHA: draft.SHA, Payload: string(c.ID)}); err != nil {
@@ -88,10 +88,10 @@ func (e *Engine) Push(ctx context.Context, repo application.GitRepository, p dom
 	if exists {
 		ancestor, ancestryErr := repo.IsAncestor(ctx, current, sha)
 		if ancestryErr != nil {
-			return e.Store.FailOperation(ctx, opID, domain.OperationUnknown, ancestryErr)
+			return e.fail(ctx, opID, domain.OperationUnknown, ancestryErr)
 		}
 		if !ancestor {
-			return e.Store.FailOperation(ctx, opID, domain.OperationFailed, errors.New("remote branch diverged"))
+			return e.fail(ctx, opID, domain.OperationFailed, errors.New("remote branch diverged"))
 		}
 	}
 	if err = repo.Push(ctx, remote, p.Branch, sha); err != nil {
@@ -103,9 +103,9 @@ func (e *Engine) Push(ctx context.Context, repo application.GitRepository, p dom
 			return e.Store.CompletePush(ctx, opID, remote, sha)
 		}
 		if observeErr == nil && (!found || after == current) {
-			return e.Store.FailOperation(ctx, opID, domain.OperationFailed, err)
+			return e.fail(ctx, opID, domain.OperationFailed, err)
 		}
-		return e.Store.FailOperation(ctx, opID, domain.OperationUnknown, errors.Join(err, observeErr))
+		return e.fail(ctx, opID, domain.OperationUnknown, errors.Join(err, observeErr))
 	}
 	if err = e.recordEvent(ctx, domain.Event{Repository: repo.RootPath(), Branch: p.Branch, Kind: domain.EventPush, CommitSHA: sha, Payload: remote}); err != nil {
 		return err
@@ -130,7 +130,7 @@ func (e *Engine) PullRequestCreate(ctx context.Context, repoPath string, repoID 
 			}
 			return e.Store.CompletePullRequest(ctx, opID, prs[0])
 		}
-		return e.Store.FailOperation(ctx, opID, domain.OperationUnknown, errors.Join(err, findErr))
+		return e.fail(ctx, opID, domain.OperationUnknown, errors.Join(err, findErr))
 	}
 	if err = e.prEvent(ctx, repoPath, p.Branch, pr); err != nil {
 		return err
@@ -152,13 +152,13 @@ func (e *Engine) PullRequestUpdate(ctx context.Context, repoPath string, repoID 
 	}
 	if current.Title != p.PullRequest.Title || current.Body != p.PullRequest.Body {
 		if err = e.GitHub.UpdatePullRequest(ctx, repoID, current, p.PullRequest.Title, p.PullRequest.Body); err != nil {
-			return e.Store.FailOperation(ctx, opID, domain.OperationUnknown, err)
+			return e.fail(ctx, opID, domain.OperationUnknown, err)
 		}
 	}
 	desiredDraft := p.PullRequest.State == domain.PRDraft
 	if current.IsDraft != desiredDraft {
 		if err = e.GitHub.SetDraft(ctx, repoID, current, desiredDraft); err != nil {
-			return e.Store.FailOperation(ctx, opID, domain.OperationUnknown, err)
+			return e.fail(ctx, opID, domain.OperationUnknown, err)
 		}
 		current.IsDraft = desiredDraft
 	}
@@ -193,8 +193,8 @@ func (e *Engine) PullRequestState(ctx context.Context, repoPath string, repoID d
 	}
 	if reopen {
 		err = e.GitHub.ReopenPullRequest(ctx, repoID, current)
-		if err == nil && p.PullRequest != nil && p.PullRequest.State == domain.PRDraft {
-			err = e.GitHub.SetDraft(ctx, repoID, current, true)
+		if err == nil && p.PullRequest != nil && current.IsDraft != (p.PullRequest.State == domain.PRDraft) {
+			err = e.GitHub.SetDraft(ctx, repoID, current, p.PullRequest.State == domain.PRDraft)
 		}
 	} else {
 		err = e.GitHub.ClosePullRequest(ctx, repoID, current)
@@ -211,12 +211,12 @@ func (e *Engine) PullRequestState(ctx context.Context, repoPath string, repoID d
 			}
 			return e.Store.CompletePullRequest(ctx, opID, observed)
 		}
-		return e.Store.FailOperation(ctx, opID, domain.OperationUnknown, errors.Join(err, getErr))
+		return e.fail(ctx, opID, domain.OperationUnknown, errors.Join(err, getErr))
 	}
 	if reopen {
 		current.State = "open"
-		if p.PullRequest != nil && p.PullRequest.State == domain.PRDraft {
-			current.IsDraft = true
+		if p.PullRequest != nil {
+			current.IsDraft = p.PullRequest.State == domain.PRDraft
 		}
 	} else {
 		current.State = "closed"
@@ -233,4 +233,8 @@ func (e *Engine) recordEvent(ctx context.Context, event domain.Event) error {
 
 func (e *Engine) prEvent(ctx context.Context, repo string, branch domain.Branch, pr domain.PullRequestRecord) error {
 	return e.recordEvent(ctx, domain.Event{Repository: repo, Branch: branch, Kind: domain.EventPullRequest, PullRequestID: pr.ID, PullRequestNumber: pr.Number, CommitSHA: pr.HeadSHA, Payload: fmt.Sprintf("state=%s draft=%t", pr.State, pr.IsDraft)})
+}
+
+func (e *Engine) fail(ctx context.Context, id int64, phase domain.OperationPhase, cause error) error {
+	return errors.Join(cause, e.Store.FailOperation(ctx, id, phase, cause))
 }

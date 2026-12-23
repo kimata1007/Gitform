@@ -16,12 +16,14 @@ import (
 // Service observes external state and executes at most one durable operation
 // per declaration in each pass. A subsequent pass re-observes every boundary.
 type Service struct {
-	Apply   *apply.Engine
-	Monitor *monitor.Service
-	Files   application.Filesystem
-	Git     application.Git
-	GitHub  application.GitHub
-	Store   application.StateStore
+	Apply      *apply.Engine
+	Monitor    *monitor.Service
+	Files      application.Filesystem
+	Git        application.Git
+	GitHub     application.GitHub
+	Store      application.StateStore
+	Controller Controller
+	RemoteOnly bool
 }
 
 func (s *Service) ReconcileRepository(ctx context.Context, path string) error {
@@ -33,12 +35,15 @@ func (s *Service) ReconcileRepository(ctx context.Context, path string) error {
 	if err != nil {
 		return err
 	}
-	registeredRepo := domain.Repository{Path: repo.RootPath(), CommonDir: repo.CommonDirPath()}
+	registeredRepo := domain.Repository{}
 	for _, r := range registered {
 		if r.Path == repo.RootPath() {
 			registeredRepo = r
 			break
 		}
+	}
+	if registeredRepo.Path == "" {
+		return nil
 	}
 	docs, err := s.Files.Discover(ctx, repo.RootPath())
 	if err != nil {
@@ -87,6 +92,12 @@ func (s *Service) ReconcileRepository(ctx context.Context, path string) error {
 				reconcileErrors = append(reconcileErrors, err)
 				continue
 			}
+		}
+		if s.Controller != nil {
+			if err = s.reconcileLocal(ctx, repo, registeredRepo, doc); err != nil {
+				reconcileErrors = append(reconcileErrors, fmt.Errorf("%s: %w", doc.Path, err))
+			}
+			continue
 		}
 		previousPRState, hadPRState, err := s.Store.PlanPullRequestState(ctx, repo.RootPath(), doc.Plan.Branch)
 		if err != nil {
@@ -143,6 +154,84 @@ func (s *Service) ReconcileRepository(ctx context.Context, path string) error {
 		}
 	}
 	return errors.Join(reconcileErrors...)
+}
+
+func (s *Service) reconcileLocal(ctx context.Context, repo application.GitRepository, registered domain.Repository, doc application.PlanDocument) error {
+	p := doc.Plan
+	key := repo.RootPath()
+	for _, kind := range []domain.OperationKind{domain.OperationPush, domain.OperationPullRequestCreate, domain.OperationPullRequestUpdate, domain.OperationPullRequestClose, domain.OperationPullRequestReopen} {
+		if _, unresolved, err := s.Store.UnresolvedOperation(ctx, key, p.Branch, kind); err != nil {
+			return err
+		} else if unresolved {
+			return errors.New("legacy remote operation must be resolved before migrating to the controller")
+		}
+	}
+	if err := s.Store.SavePlan(ctx, key, doc); err != nil {
+		return err
+	}
+	// The controller derives identity from the canonical remote. Persist its
+	// binding locally so removing the declaration cannot bypass the PR gate.
+	remoteName := "origin"
+	if p.Push != nil {
+		remoteName = p.Push.Remote
+	}
+	remote, err := repo.RemoteURL(ctx, remoteName)
+	if err != nil && (p.Push != nil || p.PullRequest != nil) {
+		return err
+	}
+	if remote == "" {
+		remote = registered.RemoteURL
+	}
+	if registered.RemoteURL != "" && remote != registered.RemoteURL {
+		return errors.New("configured remote changed after binding the repository")
+	}
+	if remote == "" && registered.GitHubID != "" {
+		return errors.New("the registered GitHub repository has no configured remote")
+	}
+	if remote != "" {
+		registered.RemoteURL = remote
+		id, err := s.Controller.Check(ctx, registered, doc)
+		if id != "" {
+			registered.GitHubID = id
+			err = errors.Join(err, s.Store.RegisterRepository(ctx, registered))
+		}
+		if err != nil {
+			return err
+		}
+	}
+	local := doc
+	local.Plan.Push = nil
+	local.Plan.PullRequest = nil
+	if err = s.reconcilePlan(ctx, repo, registered, local, false, nil); err != nil {
+		return err
+	}
+	if remote == "" || (p.Push == nil && p.PullRequest == nil) {
+		return nil
+	}
+	head, exists, err := repo.Ref(ctx, p.Branch)
+	if err != nil {
+		return err
+	}
+	confirmed, recorded, err := s.Store.BranchHead(ctx, key, p.Branch)
+	if err != nil {
+		return err
+	}
+	if recorded && (!exists || head != confirmed) {
+		return errors.New("managed branch changed before remote submission")
+	}
+	if !recorded {
+		head = ""
+	}
+	docs, err := s.Files.Discover(ctx, repo.RootPath())
+	if err != nil {
+		return err
+	}
+	for _, current := range docs {
+		if current.Path == doc.Path && current.Hash == doc.Hash {
+			return s.Controller.Apply(ctx, registered, doc, head, repo)
+		}
+	}
+	return errors.New("declaration changed before remote submission")
 }
 
 func (s *Service) observeStoredPullRequest(ctx context.Context, repo application.GitRepository, registered domain.Repository, plan domain.Plan) (domain.RepositoryID, *domain.PullRequestRecord, error) {
@@ -232,6 +321,11 @@ func (s *Service) reconcilePlan(ctx context.Context, repo application.GitReposit
 			commits[c.ID] = executed
 		}
 	}
+	if s.Controller != nil {
+		if handled, err := s.recoverCommit(ctx, repo, p); handled || err != nil {
+			return err
+		}
+	}
 	var lastExecuted domain.CommitSHA
 	for _, c := range p.Commits {
 		if executed, ok := commits[c.ID]; ok {
@@ -246,8 +340,12 @@ func (s *Service) reconcilePlan(ctx context.Context, repo application.GitReposit
 	if storedPR != nil {
 		observation.PullRequests = []domain.PullRequestRecord{*storedPR}
 	}
-	if p.Push != nil {
-		remoteHead, remoteExists, err := repo.RemoteSHA(ctx, p.Push.Remote, p.Branch)
+	if p.Push != nil || (s.RemoteOnly && p.PullRequest != nil) {
+		remote := "origin"
+		if p.Push != nil {
+			remote = p.Push.Remote
+		}
+		remoteHead, remoteExists, err := repo.RemoteSHA(ctx, remote, p.Branch)
 		if err != nil {
 			return err
 		}
@@ -260,7 +358,7 @@ func (s *Service) reconcilePlan(ctx context.Context, repo application.GitReposit
 		}
 	}
 	// Observe all PRs before any branch write, including when commit or push is pending.
-	if p.PullRequest != nil {
+	if p.PullRequest != nil && !s.RemoteOnly {
 		if s.GitHub == nil {
 			return errors.New("GitHub adapter is unavailable")
 		}
@@ -320,12 +418,19 @@ func (s *Service) reconcilePlan(ctx context.Context, repo application.GitReposit
 	if observation.PullRequestOutcomeUnknown {
 		return errors.New("GitHub pull request state is unknown; writes are paused")
 	}
-	if handled, err := s.recoverOperation(ctx, repo, p, registered.GitHubID, observation); err != nil {
-		return err
-	} else if handled {
-		return nil
+	if s.Controller == nil {
+		if handled, err := s.recoverOperation(ctx, repo, p, registered.GitHubID, observation); handled || err != nil {
+			return err
+		}
 	}
 
+	canPush := observation.BranchExists && p.Push != nil && p.Push.State == domain.PushReady
+	if s.RemoteOnly && p.PullRequest != nil && !observation.RemoteExists && !canPush {
+		return errors.New("pull request requires an existing remote branch or a ready push with a commit")
+	}
+	if s.RemoteOnly {
+		observation.ExistingRemoteMayBeUsed = observation.RemoteExists
+	}
 	decision := Decide(p, observation)
 	if decision.Blocked != "" {
 		return errors.New(decision.Blocked)
@@ -361,6 +466,10 @@ func (s *Service) reconcilePlan(ctx context.Context, repo application.GitReposit
 
 func (s *Service) recoverOperation(ctx context.Context, repo application.GitRepository, p domain.Plan, repoID domain.RepositoryID, observed Observation) (bool, error) {
 	kinds := []domain.OperationKind{domain.OperationCommit, domain.OperationPush, domain.OperationPullRequestCreate, domain.OperationPullRequestUpdate, domain.OperationPullRequestClose, domain.OperationPullRequestReopen}
+	return s.recoverOperations(ctx, repo, p, repoID, observed, kinds)
+}
+
+func (s *Service) recoverOperations(ctx context.Context, repo application.GitRepository, p domain.Plan, repoID domain.RepositoryID, observed Observation, kinds []domain.OperationKind) (bool, error) {
 	for _, kind := range kinds {
 		op, found, err := s.Store.UnresolvedOperation(ctx, repo.RootPath(), p.Branch, kind)
 		if err != nil {
@@ -374,34 +483,7 @@ func (s *Service) recoverOperation(ctx context.Context, repo application.GitRepo
 		}
 		switch kind {
 		case domain.OperationCommit:
-			actual, exists, err := repo.Ref(ctx, p.Branch)
-			if err != nil {
-				return false, err
-			}
-			if op.Planned != "" && exists && string(actual) == op.Planned {
-				var declared *domain.Commit
-				for i := range p.Commits {
-					if string(p.Commits[i].ID) == op.Target {
-						declared = &p.Commits[i]
-						break
-					}
-				}
-				if declared == nil {
-					return false, fmt.Errorf("unresolved commit operation %d references removed declaration %q", op.ID, op.Target)
-				}
-				object, err := repo.CommitObject(ctx, domain.CommitSHA(op.Planned))
-				if err != nil {
-					return false, err
-				}
-				if err = s.Store.AppendEvent(ctx, domain.Event{Repository: repo.RootPath(), Branch: p.Branch, Kind: domain.EventCommit, CommitSHA: object.SHA, Payload: string(declared.ID)}); err != nil {
-					return false, err
-				}
-				return true, s.Store.CompleteCommit(ctx, op.ID, domain.ExecutedCommit{ID: declared.ID, SHA: object.SHA, Tree: object.Tree, Parent: object.Parent, Fingerprint: domain.Fingerprint(*declared)})
-			}
-			if (!exists && op.Expected == "") || (exists && string(actual) == op.Expected) {
-				return true, s.Store.FailOperation(ctx, op.ID, domain.OperationFailed, fmt.Errorf("managed ref remained at its expected value before the commit ref update"))
-			}
-			return false, fmt.Errorf("commit operation %d has an unknown ref outcome; inspect Git before continuing", op.ID)
+			return s.finishCommitRecovery(ctx, repo, p, op)
 		case domain.OperationPush:
 			remote := op.Target
 			actual, exists, err := repo.RemoteSHA(ctx, remote, p.Branch)
@@ -415,9 +497,10 @@ func (s *Service) recoverOperation(ctx context.Context, repo application.GitRepo
 				return true, s.Store.CompletePush(ctx, op.ID, remote, domain.CommitSHA(op.Planned))
 			}
 			if (!exists && op.Expected == "") || (exists && string(actual) == op.Expected) {
-				return true, s.Store.FailOperation(ctx, op.ID, domain.OperationFailed, fmt.Errorf("remote ref remained at its expected value before the push"))
+				return true, s.Store.FailOperation(ctx, op.ID, domain.OperationFailed, errors.New("remote ref remained at its expected value before the push"))
 			}
-			return false, fmt.Errorf("push operation %d has an unknown remote outcome; inspect GitHub before continuing", op.ID)
+			cause := fmt.Errorf("push operation %d has an unknown remote outcome; inspect GitHub before continuing", op.ID)
+			return false, errors.Join(cause, s.Store.FailOperation(ctx, op.ID, domain.OperationUnknown, cause))
 		case domain.OperationPullRequestCreate:
 			if len(observed.PullRequests) == 1 {
 				if err = s.Store.AppendEvent(ctx, domain.Event{Repository: repo.RootPath(), Branch: p.Branch, Kind: domain.EventPullRequest, PullRequestID: observed.PullRequests[0].ID, PullRequestNumber: observed.PullRequests[0].Number, CommitSHA: observed.PullRequests[0].HeadSHA, Payload: fmt.Sprintf("state=%s draft=%t", observed.PullRequests[0].State, observed.PullRequests[0].IsDraft)}); err != nil {
@@ -533,6 +616,49 @@ func (s *Service) recoverOperation(ctx context.Context, repo application.GitRepo
 		}
 	}
 	return false, nil
+}
+
+func (s *Service) recoverCommit(ctx context.Context, repo application.GitRepository, p domain.Plan) (bool, error) {
+	op, found, err := s.Store.UnresolvedOperation(ctx, repo.RootPath(), p.Branch, domain.OperationCommit)
+	if err != nil || !found {
+		return false, err
+	}
+	if op.Phase == domain.OperationIntent {
+		return true, s.Store.FailOperation(ctx, op.ID, domain.OperationFailed, errors.New("commit stopped before ref update was planned"))
+	}
+	return s.finishCommitRecovery(ctx, repo, p, op)
+}
+
+func (s *Service) finishCommitRecovery(ctx context.Context, repo application.GitRepository, p domain.Plan, op domain.Operation) (bool, error) {
+	actual, exists, err := repo.Ref(ctx, p.Branch)
+	if err != nil {
+		return false, err
+	}
+	if op.Planned != "" && exists && string(actual) == op.Planned {
+		var declared *domain.Commit
+		for i := range p.Commits {
+			if string(p.Commits[i].ID) == op.Target {
+				declared = &p.Commits[i]
+				break
+			}
+		}
+		if declared == nil {
+			return false, fmt.Errorf("unresolved commit operation %d references removed declaration %q", op.ID, op.Target)
+		}
+		object, err := repo.CommitObject(ctx, domain.CommitSHA(op.Planned))
+		if err != nil {
+			return false, err
+		}
+		if err = s.Store.AppendEvent(ctx, domain.Event{Repository: repo.RootPath(), Branch: p.Branch, Kind: domain.EventCommit, CommitSHA: object.SHA, Payload: string(declared.ID)}); err != nil {
+			return false, err
+		}
+		return true, s.Store.CompleteCommit(ctx, op.ID, domain.ExecutedCommit{ID: declared.ID, SHA: object.SHA, Tree: object.Tree, Parent: object.Parent, Fingerprint: domain.Fingerprint(*declared)})
+	}
+	if (!exists && op.Expected == "") || (exists && string(actual) == op.Expected) {
+		return true, s.Store.FailOperation(ctx, op.ID, domain.OperationFailed, fmt.Errorf("managed ref remained at its expected value before the commit ref update"))
+	}
+	cause := fmt.Errorf("commit operation %d has an unknown ref outcome; inspect Git before continuing", op.ID)
+	return false, errors.Join(cause, s.Store.FailOperation(ctx, op.ID, domain.OperationUnknown, cause))
 }
 
 func prMatchesDesired(current domain.PullRequestRecord, p domain.Plan, kind domain.OperationKind) bool {

@@ -38,17 +38,17 @@ spec:
                   key: {{ .Values.githubApp.installationIDKey | quote }}
             - name: GITFORM_GITHUB_APP_PRIVATE_KEY_FILE
               value: /github-app/private-key.pem
-            - name: GITFORM_HOST
+            - name: GITFORM_CONTROLLER_HOST
               value: {{ .Values.host | quote }}
-            - name: GITFORM_PORT
+            - name: GITFORM_CONTROLLER_PORT
               value: {{ .Values.port | quote }}
-            - name: GITFORM_DB_PATH
+            - name: GITFORM_CONTROLLER_DB_PATH
               value: /data/state.db
-            - name: GITFORM_TLS_CERT_FILE
+            - name: GITFORM_CONTROLLER_TLS_CERT_FILE
               value: /tls/tls.crt
-            - name: GITFORM_TLS_KEY_FILE
+            - name: GITFORM_CONTROLLER_TLS_KEY_FILE
               value: /tls/tls.key
-            - name: GITFORM_TLS_CLIENT_CA_FILE
+            - name: GITFORM_CONTROLLER_TLS_CLIENT_CA_FILE
               value: /tls/ca.crt
           securityContext:
             allowPrivilegeEscalation: false
@@ -69,8 +69,6 @@ spec:
               readOnly: true
             - name: data
               mountPath: /data
-            - name: repositories
-              mountPath: /repos
       volumes:
         - name: github-app
           secret:
@@ -85,6 +83,3 @@ spec:
         - name: data
           persistentVolumeClaim:
             claimName: {{ .Values.dataClaim }}
-        - name: repositories
-          persistentVolumeClaim:
-            claimName: {{ .Values.repositoryClaim }}

@@ -16,7 +16,7 @@ import (
 	"github.com/kimata1007/gitform/internal/domain"
 )
 
-const currentSchemaVersion = 2
+const currentSchemaVersion = 3
 
 type Store struct{ db *sql.DB }
 
@@ -79,6 +79,11 @@ func (s *Store) migrate(ctx context.Context) error {
 			migrationErr = migrateV1(ctx, tx)
 		case 2:
 			migrationErr = migrateV2(ctx, tx)
+		case 3:
+			_, migrationErr = tx.ExecContext(ctx, `ALTER TABLE repositories ADD COLUMN active INTEGER NOT NULL DEFAULT 1`)
+			if migrationErr == nil {
+				_, migrationErr = tx.ExecContext(ctx, `ALTER TABLE repositories ADD COLUMN remote_url TEXT NOT NULL DEFAULT ''`)
+			}
 		default:
 			migrationErr = fmt.Errorf("no migration for schema version %d", next)
 		}
@@ -180,7 +185,7 @@ func importLegacySchema(ctx context.Context, tx *sql.Tx) error {
 }
 
 func (s *Store) Repositories(ctx context.Context) ([]domain.Repository, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT path,common_dir,github_repo_id FROM repositories ORDER BY path`)
+	rows, err := s.db.QueryContext(ctx, `SELECT path,common_dir,github_repo_id,remote_url FROM repositories WHERE active=1 ORDER BY path`)
 	if err != nil {
 		return nil, err
 	}
@@ -189,7 +194,7 @@ func (s *Store) Repositories(ctx context.Context) ([]domain.Repository, error) {
 	for rows.Next() {
 		var r domain.Repository
 		var id string
-		if err = rows.Scan(&r.Path, &r.CommonDir, &id); err != nil {
+		if err = rows.Scan(&r.Path, &r.CommonDir, &id, &r.RemoteURL); err != nil {
 			return nil, err
 		}
 		r.GitHubID = domain.RepositoryID(id)
@@ -199,12 +204,12 @@ func (s *Store) Repositories(ctx context.Context) ([]domain.Repository, error) {
 }
 
 func (s *Store) RegisterRepository(ctx context.Context, r domain.Repository) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO repositories(path,common_dir,github_repo_id) VALUES(?,?,?) ON CONFLICT(path) DO UPDATE SET common_dir=excluded.common_dir,github_repo_id=CASE WHEN excluded.github_repo_id='' THEN repositories.github_repo_id ELSE excluded.github_repo_id END`, r.Path, r.CommonDir, r.GitHubID)
+	_, err := s.db.ExecContext(ctx, `INSERT INTO repositories(path,common_dir,github_repo_id,remote_url) VALUES(?,?,?,?) ON CONFLICT(path) DO UPDATE SET active=1,common_dir=excluded.common_dir,github_repo_id=CASE WHEN excluded.github_repo_id='' THEN repositories.github_repo_id ELSE excluded.github_repo_id END,remote_url=CASE WHEN excluded.remote_url='' THEN repositories.remote_url ELSE excluded.remote_url END`, r.Path, r.CommonDir, r.GitHubID, r.RemoteURL)
 	return err
 }
 
 func (s *Store) UnregisterRepository(ctx context.Context, path string) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM repositories WHERE path=?`, path)
+	_, err := s.db.ExecContext(ctx, `UPDATE repositories SET active=0 WHERE path=?`, path)
 	return err
 }
 

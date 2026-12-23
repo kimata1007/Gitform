@@ -32,10 +32,18 @@ func Paths() (string, string, error) {
 }
 
 func TLSConfig(server bool) (*tls.Config, error) {
-	prefix := "GITFORM_CLIENT_TLS_"
+	return tlsConfig("GITFORM_", server)
+}
+
+func ControllerTLSConfig(server bool) (*tls.Config, error) {
+	return tlsConfig("GITFORM_CONTROLLER_", server)
+}
+
+func tlsConfig(role string, server bool) (*tls.Config, error) {
+	prefix := role + "CLIENT_TLS_"
 	caKey := prefix + "CA_FILE"
 	if server {
-		prefix = "GITFORM_TLS_"
+		prefix = role + "TLS_"
 		caKey = prefix + "CLIENT_CA_FILE"
 	}
 	cert, err := tls.LoadX509KeyPair(os.Getenv(prefix+"CERT_FILE"), os.Getenv(prefix+"KEY_FILE"))

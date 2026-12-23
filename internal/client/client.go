@@ -3,6 +3,7 @@ package client
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,9 +23,13 @@ func Send(ctx context.Context, req api.Request) (api.Response, error) {
 	if err != nil {
 		return api.Response{}, err
 	}
-	base, err := url.Parse(config.Env("GITFORM_API_URL", "https://localhost:"+config.Env("GITFORM_PORT", "8443")))
+	return send(ctx, req, tlsConfig, config.Env("GITFORM_API_URL", "https://localhost:"+config.Env("GITFORM_PORT", "8443")), 35*time.Second)
+}
+
+func send(ctx context.Context, req api.Request, tlsConfig *tls.Config, endpointURL string, timeout time.Duration) (api.Response, error) {
+	base, err := url.Parse(endpointURL)
 	if err != nil || base.Scheme != "https" || base.Host == "" || base.User != nil || base.RawQuery != "" || base.Fragment != "" {
-		return api.Response{}, errors.New("GITFORM_API_URL must be an HTTPS URL")
+		return api.Response{}, errors.New("API endpoint must be an HTTPS URL")
 	}
 	if req.Path == "." {
 		req.Path, err = os.Getwd()
@@ -46,7 +51,7 @@ func Send(ctx context.Context, req api.Request) (api.Response, error) {
 	defer transport.CloseIdleConnections()
 	client := &http.Client{
 		Transport: transport,
-		Timeout:   35 * time.Second,
+		Timeout:   timeout,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},

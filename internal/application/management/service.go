@@ -18,16 +18,65 @@ type Response struct {
 }
 
 type Service struct {
-	store  application.StateStore
-	files  application.Filesystem
-	git    application.Git
-	engine Reconciler
-	mu     sync.Mutex
-	locks  map[string]*sync.Mutex
+	store   application.StateStore
+	files   application.Filesystem
+	git     application.Git
+	engine  Reconciler
+	remote  RemoteView
+	eventMu sync.Mutex
+	cursors map[string]int64
+	mu      sync.Mutex
+	locks   map[string]*sync.Mutex
 }
 
 type Reconciler interface {
 	ReconcileRepository(context.Context, string) error
+}
+
+type RemoteView interface {
+	View(context.Context, domain.Repository, int64) (domain.RepositoryStatus, []domain.Event, error)
+}
+
+func (d *Service) UseController(remote RemoteView) {
+	d.remote = remote
+	d.cursors = make(map[string]int64)
+}
+
+func (d *Service) syncRemote(ctx context.Context, path string) (domain.RepositoryStatus, error) {
+	if d.remote == nil {
+		return domain.RepositoryStatus{}, nil
+	}
+	d.eventMu.Lock()
+	defer d.eventMu.Unlock()
+	repos, err := d.store.Repositories(ctx)
+	if err != nil {
+		return domain.RepositoryStatus{}, err
+	}
+	for _, repo := range repos {
+		if repo.Path != path || repo.RemoteURL == "" {
+			continue
+		}
+		for {
+			status, events, err := d.remote.View(ctx, repo, d.cursors[path])
+			if err != nil {
+				return status, err
+			}
+			for _, event := range events {
+				if event.ID <= d.cursors[path] {
+					return status, errors.New("controller events are not ordered by increasing ID")
+				}
+				event.Repository = path
+				if err := d.store.AppendEvent(ctx, event); err != nil {
+					return status, err
+				}
+				d.cursors[path] = event.ID
+			}
+			if len(events) < 100 {
+				return status, nil
+			}
+		}
+	}
+	return domain.RepositoryStatus{}, nil
 }
 
 func New(store application.StateStore, files application.Filesystem, git application.Git, engine Reconciler) *Service {
@@ -51,6 +100,9 @@ func (d *Service) Register(ctx context.Context, path string) Response {
 	if e != nil {
 		return fail(e)
 	}
+	lock := d.lock(repo.CommonDirPath())
+	lock.Lock()
+	defer lock.Unlock()
 	tracked, e := repo.IndexTracksPlanDirectory(ctx)
 	if e != nil {
 		return fail(e)
@@ -134,9 +186,25 @@ func (d *Service) Status(ctx context.Context, path string) Response {
 	if e != nil {
 		return fail(e)
 	}
+	remote, e := d.syncRemote(ctx, repo.RootPath())
+	if e != nil {
+		return fail(e)
+	}
+	remotePlans := make(map[domain.Branch]domain.PlanStatus, len(remote.Plans))
+	for _, plan := range remote.Plans {
+		remotePlans[plan.Branch] = plan
+	}
+	for _, op := range remote.Unresolved {
+		op.RepositoryPath = repo.RootPath()
+		s.Unresolved = append(s.Unresolved, op)
+	}
 	byBranch := make(map[domain.Branch]int, len(s.Plans))
 	for i := range s.Plans {
 		byBranch[s.Plans[i].Branch] = i
+		if rp, ok := remotePlans[s.Plans[i].Branch]; ok {
+			s.Plans[i].PullRequest = rp.PullRequest
+			s.Plans[i].Push = rp.Push
+		}
 	}
 	for _, doc := range docs {
 		i, ok := byBranch[doc.Plan.Branch]
@@ -155,9 +223,15 @@ func (d *Service) Status(ctx context.Context, path string) Response {
 			ps.Commits = append(ps.Commits, domain.CommitStatus{ID: c.ID, State: c.State, SHA: executed[c.ID]})
 		}
 		if doc.Plan.Push != nil {
-			remoteSHA, found, err := repo.RemoteSHA(ctx, doc.Plan.Push.Remote, doc.Plan.Branch)
-			if err != nil {
-				return fail(err)
+			var remoteSHA domain.CommitSHA
+			if d.remote == nil {
+				sha, _, err := repo.RemoteSHA(ctx, doc.Plan.Push.Remote, doc.Plan.Branch)
+				if err != nil {
+					return fail(err)
+				}
+				remoteSHA = sha
+			} else if observed := remotePlans[doc.Plan.Branch].Push; observed != nil {
+				remoteSHA = observed.RemoteSHA
 			}
 			localSHA, hasLocal, err := repo.Ref(ctx, doc.Plan.Branch)
 			if err != nil {
@@ -167,14 +241,12 @@ func (d *Service) Status(ctx context.Context, path string) Response {
 			if hasLocal {
 				push.LocalSHA = localSHA
 			}
-			if found {
-				push.RemoteSHA = remoteSHA
-			}
+			push.RemoteSHA = remoteSHA
 			ps.Push = push
 		}
 		if pr, found, err := d.store.PullRequest(ctx, repo.RootPath(), doc.Plan.Branch); err != nil {
 			return fail(err)
-		} else if found {
+		} else if found && d.remote == nil {
 			ps.PullRequest = &domain.PullRequestStatus{ID: pr.ID, Number: pr.Number, State: pr.State, Draft: pr.IsDraft, HeadSHA: pr.HeadSHA}
 		}
 	}
@@ -219,6 +291,9 @@ func (d *Service) Events(ctx context.Context, path string, after int64) Response
 	}
 	repo, e := d.git.Open(ctx, path)
 	if e != nil {
+		return fail(e)
+	}
+	if _, e := d.syncRemote(ctx, repo.RootPath()); e != nil {
 		return fail(e)
 	}
 	events, e := d.store.Events(ctx, repo.RootPath(), after)

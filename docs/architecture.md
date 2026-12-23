@@ -180,7 +180,7 @@ GitHub Appの秘密鍵はコントローラーで管理する。REST、GraphQL�
 
 | 項目 | 技術 |
 | --- | --- |
-| 言語・対応OS | Go、Linux・macOS |
+| 言語・対応OS | Go、Linux |
 | 宣言 | YAML |
 | 状態管理 | SQLite |
 | Git操作 | Git CLI |

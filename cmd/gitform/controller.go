@@ -19,6 +19,7 @@ import (
 	httpadapter "github.com/kimata1007/gitform/internal/adapter/http"
 	"github.com/kimata1007/gitform/internal/adapter/sqlite"
 	"github.com/kimata1007/gitform/internal/api"
+	"github.com/kimata1007/gitform/internal/application"
 	"github.com/kimata1007/gitform/internal/application/apply"
 	"github.com/kimata1007/gitform/internal/application/monitor"
 	"github.com/kimata1007/gitform/internal/application/reconcile"
@@ -86,6 +87,23 @@ func (s *controllerServer) lock(ctx context.Context, key string) (func(), error)
 	}
 }
 
+// transferBase chooses an existing remote commit to omit from the incoming pack.
+func transferBase(ctx context.Context, repo application.GitRepository, plan domain.Plan) (domain.CommitSHA, error) {
+	if err := repo.ValidateBranch(ctx, plan.Branch); err != nil {
+		return "", err
+	}
+	sha, found, err := repo.RemoteSHA(ctx, "origin", plan.Branch)
+	if err != nil || found || plan.PullRequest == nil {
+		return sha, err
+	}
+	base := domain.Branch(plan.PullRequest.Base)
+	if err := repo.ValidateBranch(ctx, base); err != nil {
+		return "", err
+	}
+	sha, _, err = repo.RemoteSHA(ctx, "origin", base)
+	return sha, err
+}
+
 func (s *controllerServer) handle(parent context.Context, req api.Request) api.Response {
 	ctx, cancel := context.WithTimeout(parent, 85*time.Second)
 	defer cancel()
@@ -131,7 +149,7 @@ func (s *controllerServer) handle(parent context.Context, req api.Request) api.R
 			return api.Response{Message: err.Error()}
 		}
 		defer func() { _ = cleanup() }()
-		base, _, err := repo.RemoteSHA(ctx, "origin", doc.Plan.Branch)
+		base, err := transferBase(ctx, repo, doc.Plan)
 		if err != nil {
 			return api.Response{Message: err.Error()}
 		}

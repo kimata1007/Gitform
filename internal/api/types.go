@@ -18,6 +18,7 @@ type Request struct {
 	RepositoryID     string            `json:"repository_id,omitempty"`
 	Repository       string            `json:"repository,omitempty"`
 	Declaration      []byte            `json:"declaration,omitempty"`
+	Base             string            `json:"base,omitempty"`
 	Head             string            `json:"head,omitempty"`
 	PriorPullRequest *PriorPullRequest `json:"prior_pull_request,omitempty"`
 	Pack             []byte            `json:"pack,omitempty"`
@@ -25,6 +26,7 @@ type Request struct {
 
 type Response struct {
 	RepositoryID string   `json:"repository_id,omitempty"`
+	Base         string   `json:"base,omitempty"`
 	OK           bool     `json:"ok"`
 	Message      string   `json:"message,omitempty"`
 	More         bool     `json:"more,omitempty"`

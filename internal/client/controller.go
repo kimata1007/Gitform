@@ -29,16 +29,22 @@ func (Controller) Check(ctx context.Context, repo domain.Repository, doc applica
 
 func (Controller) Apply(ctx context.Context, target domain.Repository, doc application.PlanDocument, head domain.CommitSHA, repo application.GitRepository) error {
 	var pack []byte
+	var baseSHA domain.CommitSHA
 	if doc.Plan.Push != nil && doc.Plan.Push.State == domain.PushReady && head != "" {
 		var err error
-		pack, err = gitadapter.ExportPack(ctx, repo, head, api.MaxPackSize)
+		base, err := sendController(ctx, api.Request{Action: "base", Repository: target.RemoteURL, RepositoryID: string(target.GitHubID), Declaration: doc.Bytes})
+		if err != nil {
+			return err
+		}
+		baseSHA = domain.CommitSHA(base.Base)
+		pack, err = gitadapter.ExportPack(ctx, repo, head, api.MaxPackSize, optionalBase(baseSHA)...)
 		if err != nil {
 			return err
 		}
 	} else {
 		head = ""
 	}
-	_, err := sendController(ctx, api.Request{Action: "apply", Repository: target.RemoteURL, RepositoryID: string(target.GitHubID), Declaration: doc.Bytes, Head: string(head), Pack: pack})
+	_, err := sendController(ctx, api.Request{Action: "apply", Repository: target.RemoteURL, RepositoryID: string(target.GitHubID), Declaration: doc.Bytes, Head: string(head), Base: string(baseSHA), Pack: pack})
 	return err
 }
 
@@ -71,4 +77,11 @@ func (Controller) View(ctx context.Context, repo domain.Repository, after int64)
 		events = append(events, event)
 	}
 	return status, events, response.More, nil
+}
+
+func optionalBase(base domain.CommitSHA) []domain.CommitSHA {
+	if base == "" {
+		return nil
+	}
+	return []domain.CommitSHA{base}
 }

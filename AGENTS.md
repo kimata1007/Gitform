@@ -19,7 +19,7 @@
 - Persist operation intent before external effects, persist planned commit SHAs before ref changes, and propagate every storage error.
 - Use contexts for Git/GitHub/process work. Do not log tokens, credential-bearing URLs, or secret contents.
 - Keep YAML strict, reject unsafe paths and symlinks, and verify snapshots immediately before updating refs.
-- Add tests for new behavior and failure boundaries. Run `gofmt`, `go vet ./...`, `go test -race ./...`, and CGO-disabled builds for Linux and macOS architectures before changing CI claims.
+- Add tests for new behavior and failure boundaries. Run `gofmt`, `go vet ./...`, `go test -race ./...`, and CGO-disabled builds for Linux architectures before changing CI claims.
 
 ## Go coding style
 

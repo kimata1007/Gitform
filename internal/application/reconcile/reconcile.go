@@ -87,6 +87,17 @@ func Decide(plan domain.Plan, observed Observation) Decision {
 	}
 	if next != nil {
 		if next.State == domain.CommitPending {
+			// Only a recorded, verified prefix may be pushed while later
+			// commits are pending. Do not create or update a PR here.
+			if previous != "" && observed.BranchExists && observed.BranchHead == previous &&
+				plan.Push != nil && plan.Push.State == domain.PushReady {
+				if observed.RemoteExists && observed.RemoteHead != previous && !observed.RemoteIsAncestor {
+					return Decision{Blocked: "remote branch is ahead or diverged"}
+				}
+				if observed.RemoteHead != previous {
+					return Decision{Pending: true, Actions: []Action{{Kind: domain.OperationPush}}}
+				}
+			}
 			return Decision{Pending: true}
 		}
 		return Decision{Actions: []Action{{Kind: domain.OperationCommit, Commit: next}}}

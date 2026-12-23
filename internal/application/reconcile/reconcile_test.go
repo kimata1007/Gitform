@@ -50,12 +50,25 @@ func TestDecidePushOnlyWhenDeclared(t *testing.T) {
 	}
 }
 
-func TestDecideDoesNotPushBeforeAllCommitsAreReady(t *testing.T) {
+func TestDecidePushesOnlyRecordedPrefixWhilePending(t *testing.T) {
 	p := domain.Plan{Version: 1, Branch: "feat/x", Commits: []domain.Commit{{ID: "done", State: domain.CommitReady, Message: "done", Files: []string{"a"}}, {ID: "later", State: domain.CommitPending, Message: "later"}}, Push: &domain.Push{State: domain.PushReady, Remote: "origin"}}
 	o := Observation{BranchExists: true, BranchHead: "head", RemoteHead: "old", RemoteExists: true, RemoteIsAncestor: true, Commits: map[domain.CommitID]domain.ExecutedCommit{"done": {ID: "done", SHA: "head", Fingerprint: domain.Fingerprint(p.Commits[0])}}}
 	got := Decide(p, o)
-	if !got.Pending || len(got.Actions) != 0 {
-		t.Fatalf("pending plan scheduled writes: %+v", got)
+	if !got.Pending || len(got.Actions) != 1 || got.Actions[0].Kind != domain.OperationPush {
+		t.Fatalf("pending plan did not push the recorded prefix: %+v", got)
+	}
+	o.BranchHead = "unrecorded"
+	if got = Decide(p, o); !got.Pending || len(got.Actions) != 0 {
+		t.Fatalf("unrecorded branch scheduled writes: %+v", got)
+	}
+	o.BranchHead = "head"
+	o.RemoteIsAncestor = false
+	if got = Decide(p, o); got.Blocked == "" || len(got.Actions) != 0 {
+		t.Fatalf("diverged remote scheduled writes: %+v", got)
+	}
+	o.RemoteHead = "head"
+	if got = Decide(p, o); !got.Pending || len(got.Actions) != 0 {
+		t.Fatalf("already pushed prefix scheduled writes: %+v", got)
 	}
 }
 

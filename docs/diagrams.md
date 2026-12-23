@@ -157,7 +157,7 @@ Rel(gha, github, "API操作")
 
 ```mermaid
 flowchart TB
-    subgraph H["開発マシン"]
+    subgraph H["開発マシン（Linux）"]
         W["作業ツリー・YAML"] --> L["ローカルエージェント"]
         CLI --> L
         L --- LD[("SQLite")]
@@ -172,7 +172,7 @@ flowchart TB
 
 ```mermaid
 flowchart TB
-    subgraph H["開発マシン"]
+    subgraph H["開発マシン（Linux）"]
         W["作業ツリー・YAML"] --> L["ローカルエージェント"]
         CLI --> L
         L --- LD[("SQLite")]

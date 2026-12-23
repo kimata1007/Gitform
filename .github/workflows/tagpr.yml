@@ -67,7 +67,7 @@ jobs:
       - name: Verify public CLI downloads
         run: |
           assets="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"
-          for asset in SHA256SUMS gitform-{linux,darwin}-{amd64,arm64}.tar.gz; do
+          for asset in SHA256SUMS gitform-linux-{amd64,arm64}.tar.gz; do
             curl --fail --silent --show-error --location --range 0-0 --output /dev/null \
               --retry 4 --retry-all-errors --max-time 30 \
               "$assets/$asset?verify=$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"

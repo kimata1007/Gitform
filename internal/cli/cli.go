@@ -169,19 +169,23 @@ func eventsCommand() *cobra.Command {
 				return err
 			}
 			for _, line := range res.Lines {
-				if asJSON {
-					var event domain.Event
-					if err = json.Unmarshal([]byte(line), &event); err != nil {
-						return fmt.Errorf("agent returned an invalid JSON event: %w", err)
-					}
+				var event domain.Event
+				if err := json.Unmarshal([]byte(line), &event); err != nil {
+					return fmt.Errorf("agent returned an invalid JSON event: %w", err)
 				}
-				if _, err = fmt.Fprintln(c.OutOrStdout(), line); err != nil {
+				if event.ID <= after {
+					return errors.New("agent events are not ordered by increasing ID")
+				}
+				if _, err := fmt.Fprintln(c.OutOrStdout(), line); err != nil {
 					return err
 				}
-				var event domain.Event
-				if json.Unmarshal([]byte(line), &event) == nil && event.ID > after {
-					after = event.ID
+				after = event.ID
+			}
+			if res.More {
+				if len(res.Lines) == 0 {
+					return errors.New("agent returned an empty nonterminal event page")
 				}
+				continue
 			}
 			if !follow {
 				return nil

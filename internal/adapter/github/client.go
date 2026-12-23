@@ -124,7 +124,7 @@ func (c *Client) GetPullRequest(ctx context.Context, id domain.RepositoryID, prI
 		if getErr != nil {
 			return domain.PullRequestRecord{}, getErr
 		}
-		if idFor(pr) != prID {
+		if idFor(pr) != prID && strconv.FormatInt(pr.GetID(), 10) != string(prID) {
 			return domain.PullRequestRecord{}, fmt.Errorf("pull request number %d no longer matches stored ID", number)
 		}
 		return record(id, pr), nil

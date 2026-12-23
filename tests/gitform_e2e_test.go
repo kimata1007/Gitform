@@ -346,19 +346,30 @@ type splitController struct {
 	remote  string
 }
 
-func (c splitController) Check(ctx context.Context, _ domain.Repository, doc application.PlanDocument) (domain.RepositoryID, error) {
+func (c splitController) Check(ctx context.Context, _ domain.Repository, doc application.PlanDocument, prior *domain.PullRequestIdentity) (domain.RepositoryID, error) {
 	repo, cleanup, err := gitadapter.ReceivePack(ctx, nil, c.remote, "", nil)
 	if err != nil {
 		return "", err
 	}
 	key := string(c.serviceID())
+	if prior != nil {
+		if err := c.service.AdoptPullRequest(ctx, key, c.serviceID(), doc.Plan.Branch, *prior); err != nil {
+			return c.serviceID(), errors.Join(err, cleanup())
+		}
+	}
 	return c.serviceID(), errors.Join(c.service.CheckRemote(ctx, repo, key, c.serviceID(), doc), cleanup())
 }
 
 func (c splitController) Apply(ctx context.Context, _ domain.Repository, doc application.PlanDocument, head domain.CommitSHA, local application.GitRepository) error {
-	pack, err := gitadapter.ExportPack(ctx, local, head, 1<<20)
-	if err != nil {
-		return err
+	var pack []byte
+	if head != "" && doc.Plan.Push != nil && doc.Plan.Push.State == domain.PushReady {
+		var err error
+		pack, err = gitadapter.ExportPack(ctx, local, head, 1<<20)
+		if err != nil {
+			return err
+		}
+	} else {
+		head = ""
 	}
 	repo, cleanup, err := gitadapter.ReceivePack(ctx, nil, c.remote, head, pack)
 	if err != nil {
@@ -429,6 +440,17 @@ func TestSplitReconciliationUsesSeparateStoresAndPausesOnClosedPR(t *testing.T) 
 			t.Fatal(err)
 		}
 	}
+	runGit(t, localRoot, "branch", "push-only")
+	write(".gitform/push-only.yaml", "version: 1\nbranch: push-only\npush:\n  state: ready\n  remote: origin\n")
+	if err := localService.ReconcileRepository(ctx, localRoot); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := runGit(t, remote, "rev-parse", "refs/heads/push-only"), runGit(t, localRoot, "rev-parse", "refs/heads/push-only"); got != want {
+		t.Fatalf("push-only tip = %s, want %s", got, want)
+	}
+	if err := os.Remove(filepath.Join(localRoot, ".gitform", "push-only.yaml")); err != nil {
+		t.Fatal(err)
+	}
 	write("first", "first")
 	write("second", "second")
 	plan := "version: 1\nbranch: feature\ncommits:\n  - id: first\n    state: ready\n    message: first\n    files: [first]\n  - id: second\n    state: pending\n    message: second\n    files: [second]\npush:\n  state: ready\n  remote: origin\n"
@@ -463,5 +485,77 @@ func TestSplitReconciliationUsesSeparateStoresAndPausesOnClosedPR(t *testing.T) 
 	}
 	if _, found, err := localStore.PullRequest(ctx, repo.RootPath(), "feature"); err != nil || found {
 		t.Fatalf("PR should live only in remote store: found=%t err=%v", found, err)
+	}
+}
+
+func TestControllerAdoptsLegacyClosedPRWithRemovedDeclaration(t *testing.T) {
+	ctx := context.Background()
+	store, err := sqlite.Open(ctx, filepath.Join(t.TempDir(), "controller.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	github := &e2eGitHub{requestID: "42", pr: &domain.PullRequestRecord{
+		RepositoryID: "42", HeadRepositoryID: "42", ID: "PR_existing", Number: 7,
+		Base: "main", Head: "feature", State: "closed",
+	}}
+	service := &reconcile.Service{
+		GitHub: github, Store: store, RemoteOnly: true,
+		Monitor: &monitor.Service{GitHub: github, Store: store},
+	}
+	prior := domain.PullRequestIdentity{ID: "PR_existing", Number: 7, Base: "main"}
+	if err := service.AdoptPullRequest(ctx, "42", "42", "different-feature", prior); err == nil {
+		t.Fatal("controller adopted a pull request for another branch")
+	}
+	if err := service.AdoptPullRequest(ctx, "42", "42", "feature", prior); err != nil {
+		t.Fatal(err)
+	}
+	doc := application.PlanDocument{Plan: domain.Plan{Branch: "feature"}}
+	if err := service.CheckRemote(ctx, nil, "42", "42", doc); err == nil || !strings.Contains(err.Error(), "closed pull request") {
+		t.Fatalf("legacy closure did not block writes: %v", err)
+	}
+}
+
+func TestControllerDoesNotRetryUncertainCreateAfterRestart(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "controller.db")
+	store, err := sqlite.Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := store.BeginOperation(ctx, domain.Operation{
+		Kind: domain.OperationPullRequestCreate, RepositoryPath: "42",
+		Branch: "feature", Target: "42", Expected: "feature:main",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PlanOperation(ctx, id, "Feature"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store, err = sqlite.Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	github := &e2eGitHub{requestID: "42"}
+	service := &reconcile.Service{
+		Apply:  &apply.Engine{GitHub: github, Store: store},
+		GitHub: github, Store: store, RemoteOnly: true,
+	}
+	doc := application.PlanDocument{Plan: domain.Plan{
+		Branch: "feature", PullRequest: &domain.PullRequest{State: domain.PROpen, Base: "main", Title: "Feature"},
+	}}
+	for range 2 {
+		if err := service.CheckRemote(ctx, nil, "42", "42", doc); err == nil || !strings.Contains(err.Error(), "unresolved") {
+			t.Fatalf("uncertain create did not block: %v", err)
+		}
+	}
+	op, found, err := store.UnresolvedOperation(ctx, "42", "feature", domain.OperationPullRequestCreate)
+	if err != nil || !found || op.Phase != domain.OperationUnknown || github.createCall != 0 {
+		t.Fatalf("recovery: operation=%+v found=%t createCalls=%d err=%v", op, found, github.createCall, err)
 	}
 }

@@ -32,11 +32,11 @@ func (e *Engine) Commit(ctx context.Context, repo application.GitRepository, doc
 	if err != nil {
 		return e.fail(ctx, opID, domain.OperationFailed, err)
 	}
-	if err = e.Files.VerifySnapshot(ctx, repo.RootPath(), doc, snapshot); err != nil {
-		return e.fail(ctx, opID, domain.OperationFailed, err)
-	}
 	if err = e.Store.PlanOperation(ctx, opID, string(draft.SHA)); err != nil {
 		return err
+	}
+	if err = e.Files.VerifySnapshot(ctx, repo.RootPath(), doc, snapshot); err != nil {
+		return e.fail(ctx, opID, domain.OperationFailed, err)
 	}
 	if err = repo.UpdateRef(ctx, doc.Plan.Branch, draft); err != nil {
 		actual, found, observeErr := repo.Ref(ctx, doc.Plan.Branch)

@@ -114,3 +114,16 @@ func TestExplicitReopenAllowsDeclaredCommitBeforeReopening(t *testing.T) {
 		t.Fatalf("explicit reopen flow first action=%+v", decision)
 	}
 }
+
+func TestDecideRejectsInsertedCommitBeforeCompletedPrefix(t *testing.T) {
+	inserted := domain.Commit{ID: "inserted", State: domain.CommitReady, Message: "inserted", Files: []string{"new"}}
+	completed := domain.Commit{ID: "completed", State: domain.CommitReady, Message: "completed", Files: []string{"old"}}
+	plan := domain.Plan{Branch: "feature", Commits: []domain.Commit{inserted, completed}}
+	history := Observation{Commits: map[domain.CommitID]domain.ExecutedCommit{
+		completed.ID: {ID: completed.ID, SHA: "head", Fingerprint: domain.Fingerprint(completed)},
+	}}
+	got := Decide(plan, history)
+	if got.Blocked == "" || len(got.Actions) != 0 {
+		t.Fatalf("invalid order scheduled work: %+v", got)
+	}
+}

@@ -11,8 +11,34 @@ import (
 
 // Controller is the local reconciler's outbound port for remote operations.
 type Controller interface {
-	Check(context.Context, domain.Repository, application.PlanDocument) (domain.RepositoryID, error)
+	Check(context.Context, domain.Repository, application.PlanDocument, *domain.PullRequestIdentity) (domain.RepositoryID, error)
 	Apply(context.Context, domain.Repository, application.PlanDocument, domain.CommitSHA, application.GitRepository) error
+}
+
+// AdoptPullRequest imports a legacy binding only after independently checking
+// the immutable identity on GitHub. Local plans and remote journals stay separate.
+func (s *Service) AdoptPullRequest(ctx context.Context, key string, id domain.RepositoryID, branch domain.Branch, prior domain.PullRequestIdentity) error {
+	if prior.ID == "" || prior.Number < 0 || prior.Base == "" {
+		return errors.New("legacy pull request identity is incomplete")
+	}
+	current, err := s.GitHub.GetPullRequest(ctx, id, prior.ID, prior.Number)
+	if err != nil {
+		return err
+	}
+	if current.RepositoryID != id || current.HeadRepositoryID != id || current.Head != branch || current.Base != prior.Base {
+		return errors.New("legacy pull request identity does not match the managed branch")
+	}
+	stored, found, err := s.Store.PullRequest(ctx, key, branch)
+	if err != nil {
+		return err
+	}
+	if found && stored.ID != current.ID {
+		return errors.New("legacy pull request conflicts with the controller binding")
+	}
+	if found {
+		return nil
+	}
+	return s.Store.SavePullRequestState(ctx, key, branch, current)
 }
 
 // Remote checks the persisted PR identity and the declaration before allowing

@@ -138,6 +138,12 @@ func (s *controllerServer) handle(parent context.Context, req api.Request) api.R
 	if err == nil {
 		err = s.service.Store.RegisterRepository(ctx, domain.Repository{Path: key, GitHubID: id, RemoteURL: remote})
 	}
+	if prior := req.PriorPullRequest; err == nil && prior != nil {
+		if req.Action != "check" || req.RepositoryID == "" {
+			return api.Response{Message: "legacy pull request binding requires an identified repository check"}
+		}
+		err = s.service.AdoptPullRequest(ctx, key, id, doc.Plan.Branch, domain.PullRequestIdentity{ID: domain.PullRequestID(prior.ID), Number: prior.Number, Base: domain.Branch(prior.Base)})
+	}
 	if err == nil {
 		if req.Action == "check" {
 			err = s.service.CheckRemote(ctx, repo, key, id, doc)
@@ -196,15 +202,9 @@ func (s *controllerServer) observe(ctx context.Context, repo domain.Repository) 
 	defer func() {
 		result = errors.Join(result, cleanup())
 	}()
-	events, err := s.service.Store.Events(ctx, repo.Path, 0)
+	lastRef, err := s.service.Store.LatestRemoteRefs(ctx, repo.Path)
 	if err != nil {
 		return err
-	}
-	lastRef := make(map[domain.Branch]domain.Event)
-	for _, event := range events {
-		if event.Kind == domain.EventRemoteRef {
-			lastRef[event.Branch] = event
-		}
 	}
 	var failures []error
 	for _, plan := range status.Plans {

@@ -363,6 +363,11 @@ func (s *Store) CompletePullRequest(ctx context.Context, opID int64, p domain.Pu
 		if err := upsertPR(ctx, tx, repo, domain.Branch(branch), p); err != nil {
 			return err
 		}
+		if operationKind == domain.OperationPullRequestReopen {
+			if _, err := tx.ExecContext(ctx, `UPDATE plans SET pr_reopen_intent=0 WHERE repo_path=? AND branch=?`, repo, branch); err != nil {
+				return err
+			}
+		}
 		return finishOperationTx(ctx, tx, opID)
 	})
 }
@@ -469,8 +474,10 @@ func (s *Store) PushSHA(ctx context.Context, repo string, branch domain.Branch, 
 	return domain.CommitSHA(sha), err == nil, err
 }
 
+const selectPullRequest = `SELECT repository_id,pull_request_id,number,head_repository_id,head_branch,base_branch,state,is_draft,title,body,head_sha FROM pull_requests WHERE repo_path=? AND branch=?`
+
 func (s *Store) PullRequest(ctx context.Context, repo string, branch domain.Branch) (domain.PullRequestRecord, bool, error) {
-	p, err := scanPR(s.db.QueryRowContext(ctx, `SELECT repository_id,pull_request_id,number,head_repository_id,head_branch,base_branch,state,is_draft,title,body,head_sha FROM pull_requests WHERE repo_path=? AND branch=?`, repo, branch))
+	p, err := scanPR(s.db.QueryRowContext(ctx, selectPullRequest, repo, branch))
 	if errors.Is(err, sql.ErrNoRows) {
 		return p, false, nil
 	}
@@ -498,6 +505,34 @@ func (s *Store) SavePullRequestState(ctx context.Context, repo string, branch do
 	return s.transaction(ctx, func(tx *sql.Tx) error { return upsertPR(ctx, tx, repo, branch, p) })
 }
 
+// RecordPullRequestObservation commits the observed state and its event together.
+func (s *Store) RecordPullRequestObservation(ctx context.Context, previous, observed domain.PullRequestRecord, event domain.Event) error {
+	return s.transaction(ctx, func(tx *sql.Tx) error {
+		current, err := scanPR(tx.QueryRowContext(ctx, selectPullRequest, event.Repository, event.Branch))
+		if err != nil {
+			return err
+		}
+		if current == observed {
+			return nil
+		}
+		if current != previous {
+			return errors.New("pull request state changed before recording the observation")
+		}
+		if err := upsertPR(ctx, tx, event.Repository, event.Branch, observed); err != nil {
+			return err
+		}
+		// Include the previous event ID so an identical transition at the same
+		// SHA can recur without being discarded during forwarding to the agent.
+		_, err = tx.ExecContext(ctx, `
+			INSERT INTO events(occurred_at,repository,branch,kind,commit_sha,pull_request_id,pull_request_number,payload)
+			VALUES(?,?,?,?,?,?,?,json_set(?, '$.previous_event',
+				(SELECT COALESCE(MAX(id), 0) FROM events WHERE repository=? AND branch=? AND kind=?)))`,
+			event.Time.UTC().Format(time.RFC3339Nano), event.Repository, event.Branch, event.Kind, event.CommitSHA,
+			event.PullRequestID, event.PullRequestNumber, event.Payload, event.Repository, event.Branch, event.Kind)
+		return err
+	})
+}
+
 func (s *Store) AppendEvent(ctx context.Context, e domain.Event) error {
 	if e.Repository == "" || e.Branch == "" || e.Kind == "" {
 		return fmt.Errorf("event requires repository, branch, and kind")
@@ -519,8 +554,37 @@ func (s *Store) AppendEvent(ctx context.Context, e domain.Event) error {
 	return err
 }
 
+const selectEvents = `SELECT id,occurred_at,repository,branch,kind,commit_sha,pull_request_id,pull_request_number,ci_state,payload FROM events`
+
 func (s *Store) Events(ctx context.Context, repo string, after int64) ([]domain.Event, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id,occurred_at,repository,branch,kind,commit_sha,pull_request_id,pull_request_number,ci_state,payload FROM events WHERE repository=? AND id>? ORDER BY id`, repo, after)
+	return s.readEvents(ctx, selectEvents+` WHERE repository=? AND id>? ORDER BY id`, repo, after)
+}
+
+func (s *Store) EventPage(ctx context.Context, repo string, after int64) ([]domain.Event, bool, error) {
+	const pageSize = 100
+	events, err := s.readEvents(ctx, selectEvents+` WHERE repository=? AND id>? ORDER BY id LIMIT ?`, repo, after, pageSize+1)
+	if len(events) > pageSize {
+		return events[:pageSize], true, err
+	}
+	return events, false, err
+}
+
+func (s *Store) LatestRemoteRefs(ctx context.Context, repo string) (map[domain.Branch]domain.Event, error) {
+	events, err := s.readEvents(ctx, selectEvents+` WHERE id IN (
+		SELECT MAX(id) FROM events WHERE repository=? AND kind IN (?,?) GROUP BY branch
+	)`, repo, domain.EventRemoteRef, domain.EventPush)
+	if err != nil {
+		return nil, err
+	}
+	latest := make(map[domain.Branch]domain.Event, len(events))
+	for _, event := range events {
+		latest[event.Branch] = event
+	}
+	return latest, nil
+}
+
+func (s *Store) readEvents(ctx context.Context, query string, args ...any) ([]domain.Event, error) {
+	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}

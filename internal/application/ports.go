@@ -76,7 +76,10 @@ type StateStore interface {
 	PushSHA(context.Context, string, domain.Branch, string) (domain.CommitSHA, bool, error)
 	PullRequest(context.Context, string, domain.Branch) (domain.PullRequestRecord, bool, error)
 	SavePullRequestState(context.Context, string, domain.Branch, domain.PullRequestRecord) error
+	RecordPullRequestObservation(context.Context, domain.PullRequestRecord, domain.PullRequestRecord, domain.Event) error
 	AppendEvent(context.Context, domain.Event) error
 	Events(context.Context, string, int64) ([]domain.Event, error)
+	EventPage(context.Context, string, int64) ([]domain.Event, bool, error)
+	LatestRemoteRefs(context.Context, string) (map[domain.Branch]domain.Event, error)
 	Status(context.Context, string) (domain.RepositoryStatus, error)
 }

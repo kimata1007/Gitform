@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/kimata1007/gitform/internal/domain"
@@ -115,5 +116,45 @@ func TestMissingFileSnapshotRepresentsDeletion(t *testing.T) {
 	}
 	if len(snapshot.Files) != 1 || snapshot.Files[0].Exists {
 		t.Fatalf("snapshot=%+v", snapshot)
+	}
+}
+
+func TestLoadRejectsGitMetadataTargets(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".git", "config"), []byte("local settings"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range []string{".git/config", ".Git/config", ".g?t/config"} {
+		t.Run(target, func(t *testing.T) {
+			path := writePlan(t, root, strings.ReplaceAll(validYAML, "README.md", target))
+			if _, err := Load(t.Context(), path, root); err == nil {
+				t.Fatal("accepted a Git metadata target")
+			}
+		})
+	}
+}
+
+func TestVerifySnapshotRejectsChangedGlobMembership(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "first.md"), []byte("one"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	path := writePlan(t, root, strings.ReplaceAll(validYAML, "README.md", "'*.md'"))
+	doc, err := Load(t.Context(), path, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := Snapshot(t.Context(), doc, root, doc.Plan.Commits[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "second.md"), []byte("two"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifySnapshot(t.Context(), root, doc, snapshot); !errors.Is(err, ErrSnapshotChanged) {
+		t.Fatalf("VerifySnapshot after a new glob match: %v", err)
 	}
 }

@@ -94,6 +94,16 @@ func (s *Service) CheckRemote(ctx context.Context, repo application.GitRepositor
 	if err := s.confirmRemoteOperations(ctx, remoteKey{GitRepository: repo, key: key}, doc, id, stored, found); err != nil {
 		return err
 	}
+	// Recovery may have completed a reopen and consumed its authorization.
+	// Reload both values before deciding whether another external action is allowed.
+	intent, err = s.Store.PullRequestReopenIntent(ctx, key, p.Branch)
+	if err != nil {
+		return err
+	}
+	stored, found, err = s.Store.PullRequest(ctx, key, p.Branch)
+	if err != nil {
+		return err
+	}
 	if !found {
 		return nil
 	}

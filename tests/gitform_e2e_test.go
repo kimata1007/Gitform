@@ -559,3 +559,52 @@ func TestControllerDoesNotRetryUncertainCreateAfterRestart(t *testing.T) {
 		t.Fatalf("recovery: operation=%+v found=%t createCalls=%d err=%v", op, found, github.createCall, err)
 	}
 }
+
+func TestRecoveredReopenDoesNotAuthorizeAnotherReopen(t *testing.T) {
+	ctx := t.Context()
+	store, err := sqlite.Open(ctx, filepath.Join(t.TempDir(), "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	pr := domain.PullRequestRecord{RepositoryID: "42", HeadRepositoryID: "42", ID: "PR_1", Number: 1, Head: "feature", Base: "main", State: "open"}
+	github := &e2eGitHub{requestID: "42", pr: &pr}
+	service := &reconcile.Service{
+		GitHub: github, Store: store, RemoteOnly: true,
+		Apply:   &apply.Engine{GitHub: github, Store: store},
+		Monitor: &monitor.Service{GitHub: github, Store: store},
+	}
+	doc := application.PlanDocument{Plan: domain.Plan{Branch: "feature", PullRequest: &domain.PullRequest{State: domain.PROpen, Base: "main", Title: "Feature"}}, ReopenIntent: true}
+	if err := store.SavePlan(ctx, "42", doc); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SavePullRequestState(ctx, "42", "feature", pr); err != nil {
+		t.Fatal(err)
+	}
+	op, err := store.BeginOperation(ctx, domain.Operation{RepositoryPath: "42", Branch: "feature", Kind: domain.OperationPullRequestReopen, Target: "PR_1", Expected: "closed"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PlanOperation(ctx, op, "open"); err != nil {
+		t.Fatal(err)
+	}
+	repo, cleanup, err := gitadapter.ReceivePack(ctx, nil, "https://github.com/example/test.git", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cleanup() })
+	if err := service.CheckRemote(ctx, repo, "42", "42", doc); err != nil {
+		t.Fatal(err)
+	}
+	intent, err := store.PullRequestReopenIntent(ctx, "42", "feature")
+	if err != nil || intent {
+		t.Fatalf("reopen authorization survived recovery: %t %v", intent, err)
+	}
+	github.pr.State = "closed"
+	if err := service.CheckRemote(ctx, repo, "42", "42", doc); err == nil {
+		t.Fatal("external close was reopened without new authorization")
+	}
+	if github.pr.State != "closed" {
+		t.Fatal("external close was overridden")
+	}
+}

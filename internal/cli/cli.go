@@ -71,16 +71,39 @@ func agentCommand() *cobra.Command {
 }
 
 func registerCommand() *cobra.Command {
-	return &cobra.Command{Use: "register", Short: "Register the current Git repository", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
-		if err := start(c.Context()); err != nil {
-			return err
-		}
-		res, err := sendRequest(c.Context(), api.Request{Action: "register", Path: "."})
-		if err == nil {
-			_, err = fmt.Fprintln(c.OutOrStdout(), res.Message)
-		}
-		return err
-	}}
+	return &cobra.Command{
+		Use:   "register [repository-path ...]",
+		Short: "Register Git repositories (defaults to the current repository)",
+		Args:  cobra.ArbitraryArgs,
+		RunE: func(c *cobra.Command, paths []string) error {
+			if err := start(c.Context()); err != nil {
+				return err
+			}
+			if len(paths) == 0 {
+				paths = []string{"."}
+			}
+			var registrationErrors []error
+			for _, path := range paths {
+				if err := c.Context().Err(); err != nil {
+					return errors.Join(append(registrationErrors, err)...)
+				}
+				absolutePath, err := filepath.Abs(path)
+				if err != nil {
+					registrationErrors = append(registrationErrors, fmt.Errorf("resolve %q: %w", path, err))
+					continue
+				}
+				res, err := sendRequest(c.Context(), api.Request{Action: "register", Path: absolutePath})
+				if err != nil {
+					registrationErrors = append(registrationErrors, fmt.Errorf("register %q: %w", path, err))
+					continue
+				}
+				if _, err := fmt.Fprintln(c.OutOrStdout(), res.Message); err != nil {
+					return errors.Join(append(registrationErrors, err)...)
+				}
+			}
+			return errors.Join(registrationErrors...)
+		},
+	}
 }
 
 func unregisterCommand() *cobra.Command {

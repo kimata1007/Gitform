@@ -197,14 +197,16 @@ sequenceDiagram
     participant A as Local Agent
     participant D as SQLite
     participant F as リポジトリ
-    U->>C: gitform register
-    C->>A: 作業ディレクトリを登録
-    A->>F: Gitルートと共通ディレクトリ確認
-    A->>F: .gitform作成・ローカル除外設定
-    A->>D: 登録情報を永続化
-    A->>F: 初回走査・監視開始
-    A-->>C: 登録結果
-    C-->>U: 結果表示
+    U->>C: gitform register [repository-path ...]
+    loop 指定された各パス（省略時は現在地）
+        C->>A: 絶対パスを送信して登録
+        A->>F: Gitルートと共通ディレクトリ確認
+        A->>F: .gitform作成・ローカル除外設定
+        A->>D: 登録情報を永続化
+        A-->>C: 登録結果
+    end
+    C-->>U: 成功した登録とエラーを表示
+    A->>F: 登録済みリポジトリを定期走査
 ```
 
 ## シーケンス: 宣言と非同期コミット

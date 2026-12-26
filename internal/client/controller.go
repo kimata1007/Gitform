@@ -2,8 +2,12 @@ package client
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
+	"net"
+	"os"
+	"strings"
 	"time"
 
 	gitadapter "github.com/kimata1007/gitform/internal/adapter/git"
@@ -49,11 +53,27 @@ func (Controller) Apply(ctx context.Context, target domain.Repository, doc appli
 }
 
 func sendController(ctx context.Context, req api.Request) (api.Response, error) {
-	tls, err := config.ControllerTLSConfig(false)
+	address := net.JoinHostPort(config.Env("GITFORM_CONTROLLER_HOST", "127.0.0.1"), config.Env("GITFORM_CONTROLLER_PORT", "8444"))
+	endpoint, err := apiEndpoint(config.Env("GITFORM_CONTROLLER_URL", "http://"+address))
 	if err != nil {
 		return api.Response{}, err
 	}
-	return send(ctx, req, tls, config.Env("GITFORM_CONTROLLER_URL", "https://localhost:"+config.Env("GITFORM_CONTROLLER_PORT", "8444")), 90*time.Second)
+	var tlsConfig *tls.Config
+	if endpoint.Scheme == "https" {
+		tlsConfig, err = config.ControllerTLSConfig(false)
+		if err != nil {
+			return api.Response{}, err
+		}
+	}
+	raw, err := os.ReadFile(os.Getenv("GITFORM_CONTROLLER_TOKEN_FILE"))
+	if err != nil {
+		return api.Response{}, errors.New("cannot read controller token file")
+	}
+	token := strings.TrimSpace(string(raw))
+	if !config.ValidControllerToken(token) {
+		return api.Response{}, errors.New("invalid controller token file")
+	}
+	return send(ctx, req, tlsConfig, endpoint, 90*time.Second, token)
 }
 
 func (Controller) View(ctx context.Context, repo domain.Repository, after int64) (domain.RepositoryStatus, []domain.Event, bool, error) {

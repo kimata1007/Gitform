@@ -2,6 +2,7 @@ package http
 
 import (
 	"context"
+	"crypto/subtle"
 	"crypto/tls"
 	"encoding/json"
 	"errors"
@@ -23,20 +24,42 @@ import (
 type Handler func(context.Context, api.Request) api.Response
 
 func router(handler Handler) *echo.Echo {
-	return actionRouter(handler, []string{"ping", "stop", "register", "unregister", "validate", "status", "events", "logs"})
+	return actionRouter(handler, []string{"ping", "stop", "register", "unregister", "validate", "status", "events", "logs"}, nil)
 }
 
-func controllerRouter(handler Handler) *echo.Echo {
-	return actionRouter(handler, []string{"check", "base", "apply", "remote-view"})
+func localAgentRouter(handler Handler, token string) http.Handler {
+	routes := router(handler)
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		presented := config.BearerToken(req.Header.Values("Authorization"))
+		if subtle.ConstantTimeCompare([]byte(presented), []byte(token)) != 1 {
+			w.Header().Set("WWW-Authenticate", "Bearer")
+			http.Error(w, "local agent authentication failed", http.StatusUnauthorized)
+			return
+		}
+		routes.ServeHTTP(w, req)
+	})
 }
 
-func actionRouter(handler Handler, actions []string) *echo.Echo {
+func controllerRouter(handler Handler, tokens tokenFile) *echo.Echo {
+	return actionRouter(handler, []string{"check", "base", "apply", "remote-view"}, tokens.authenticate)
+}
+
+func actionRouter(handler Handler, actions []string, authenticate func(*http.Request) (agentToken, error)) *echo.Echo {
 	e := echo.New()
 	e.GET("/health", func(c *echo.Context) error {
 		return c.JSON(http.StatusOK, api.Response{OK: true})
 	})
 	for _, action := range actions {
 		e.POST("/api/v1/"+action, func(c *echo.Context) error {
+			var identity agentToken
+			if authenticate != nil {
+				var err error
+				identity, err = authenticate(c.Request())
+				if err != nil {
+					c.Response().Header().Set("WWW-Authenticate", "Bearer")
+					return c.JSON(http.StatusUnauthorized, api.Response{Message: "controller authentication failed"})
+				}
+			}
 			var req api.Request
 			limit := int64(1 << 20)
 			if action == "apply" {
@@ -50,6 +73,9 @@ func actionRouter(handler Handler, actions []string) *echo.Echo {
 			}
 			if err := decoder.Decode(new(any)); err != io.EOF {
 				return c.JSON(http.StatusBadRequest, api.Response{Message: "invalid request"})
+			}
+			if authenticate != nil && !identity.allows(req.Repository) {
+				return c.JSON(http.StatusForbidden, api.Response{Message: "repository access denied"})
 			}
 			req.Action = action
 			switch action {
@@ -112,21 +138,43 @@ func Serve(ctx context.Context, handler Handler) error {
 	if err != nil {
 		return err
 	}
-	tlsConfig, err := config.TLSConfig(true)
+	host := config.Env("GITFORM_HOST", "127.0.0.1")
+	if !config.IsLoopback(host) {
+		return errors.New("local agent must bind to a loopback IP")
+	}
+	token, err := config.LocalAgentToken(true)
 	if err != nil {
 		return err
 	}
-	address := net.JoinHostPort(config.Env("GITFORM_HOST", "127.0.0.1"), config.Env("GITFORM_PORT", "8443"))
-	return serve(ctx, lockPath, address, tlsConfig, router(handler))
+	address := net.JoinHostPort(host, config.Env("GITFORM_PORT", "8443"))
+	return serve(ctx, lockPath, address, nil, localAgentRouter(handler, token))
 }
 
 func ServeController(ctx context.Context, lockPath string, handler Handler) error {
-	tlsConfig, err := config.ControllerTLSConfig(true)
-	if err != nil {
+	host := config.Env("GITFORM_CONTROLLER_HOST", "127.0.0.1")
+	address := net.JoinHostPort(host, config.Env("GITFORM_CONTROLLER_PORT", "8444"))
+	var tlsConfig *tls.Config
+	switch config.Env("GITFORM_CONTROLLER_TRANSPORT", "local") {
+	case "local":
+		if !config.IsLoopback(host) {
+			return errors.New("local controller must bind to a loopback IP")
+		}
+	case "proxy":
+		// The operator must restrict backend access to the trusted HTTPS proxy.
+	case "tls":
+		var err error
+		tlsConfig, err = config.ControllerTLSConfig(true)
+		if err != nil {
+			return err
+		}
+	default:
+		return errors.New("controller transport must be local, proxy, or tls")
+	}
+	tokens := tokenFile(os.Getenv("GITFORM_CONTROLLER_AUTH_FILE"))
+	if _, err := tokens.load(); err != nil {
 		return err
 	}
-	address := net.JoinHostPort(config.Env("GITFORM_CONTROLLER_HOST", "127.0.0.1"), config.Env("GITFORM_CONTROLLER_PORT", "8444"))
-	return serve(ctx, lockPath, address, tlsConfig, controllerRouter(handler))
+	return serve(ctx, lockPath, address, tlsConfig, controllerRouter(handler, tokens))
 }
 
 func serve(ctx context.Context, lockPath, address string, tlsConfig *tls.Config, handler http.Handler) error {
@@ -153,6 +201,10 @@ func serve(ctx context.Context, lockPath, address string, tlsConfig *tls.Config,
 	}
 	done := make(chan error, 1)
 	go func() {
+		if tlsConfig == nil {
+			done <- server.Serve(listener)
+			return
+		}
 		done <- server.ServeTLS(listener, "", "")
 	}()
 	select {

@@ -3,6 +3,7 @@ tag: ""
 host: "0.0.0.0"
 port: 8443
 tlsSecret: gitform-tls
+controllerAuthSecret: gitform-controller-auth
 dataClaim: gitform-data
 
 # Existing Secret managed outside the chart.
@@ -11,3 +12,8 @@ githubApp:
   appIDKey: app-id
   installationIDKey: installation-id
   privateKeyKey: private-key.pem
+
+tailscale:
+  enabled: false
+  hostname: gitform
+  operatorNamespace: tailscale

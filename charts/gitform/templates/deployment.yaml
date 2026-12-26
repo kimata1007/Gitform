@@ -44,12 +44,16 @@ spec:
               value: {{ .Values.port | quote }}
             - name: GITFORM_CONTROLLER_DB_PATH
               value: /data/state.db
+            - name: GITFORM_CONTROLLER_TRANSPORT
+              value: {{ ternary "proxy" "tls" .Values.tailscale.enabled | quote }}
+            {{- if not .Values.tailscale.enabled }}
             - name: GITFORM_CONTROLLER_TLS_CERT_FILE
               value: /tls/tls.crt
             - name: GITFORM_CONTROLLER_TLS_KEY_FILE
               value: /tls/tls.key
-            - name: GITFORM_CONTROLLER_TLS_CLIENT_CA_FILE
-              value: /tls/ca.crt
+            {{- end }}
+            - name: GITFORM_CONTROLLER_AUTH_FILE
+              value: /controller-auth/agents.json
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
@@ -64,8 +68,13 @@ spec:
             - name: github-app
               mountPath: /github-app
               readOnly: true
+            {{- if not .Values.tailscale.enabled }}
             - name: tls
               mountPath: /tls
+              readOnly: true
+            {{- end }}
+            - name: controller-auth
+              mountPath: /controller-auth
               readOnly: true
             - name: data
               mountPath: /data
@@ -77,9 +86,18 @@ spec:
             items:
               - key: {{ .Values.githubApp.privateKeyKey | quote }}
                 path: private-key.pem
+        {{- if not .Values.tailscale.enabled }}
         - name: tls
           secret:
             secretName: {{ .Values.tlsSecret }}
+        {{- end }}
+        - name: controller-auth
+          secret:
+            secretName: {{ required "controllerAuthSecret is required" .Values.controllerAuthSecret | quote }}
+            defaultMode: 0440
+            items:
+              - key: agents.json
+                path: agents.json
         - name: data
           persistentVolumeClaim:
             claimName: {{ .Values.dataClaim }}

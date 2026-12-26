@@ -1,4 +1,8 @@
 {{- $githubAppSecret := required "githubApp.existingSecret is required" .Values.githubApp.existingSecret -}}
+{{- $transport := .Values.transport -}}
+{{- if not (has $transport (list "tls" "proxy")) -}}
+{{- fail "transport must be tls or proxy" -}}
+{{- end -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -45,8 +49,8 @@ spec:
             - name: GITFORM_CONTROLLER_DB_PATH
               value: /data/state.db
             - name: GITFORM_CONTROLLER_TRANSPORT
-              value: {{ ternary "proxy" "tls" .Values.tailscale.enabled | quote }}
-            {{- if not .Values.tailscale.enabled }}
+              value: {{ $transport | quote }}
+            {{- if eq $transport "tls" }}
             - name: GITFORM_CONTROLLER_TLS_CERT_FILE
               value: /tls/tls.crt
             - name: GITFORM_CONTROLLER_TLS_KEY_FILE
@@ -68,7 +72,7 @@ spec:
             - name: github-app
               mountPath: /github-app
               readOnly: true
-            {{- if not .Values.tailscale.enabled }}
+            {{- if eq $transport "tls" }}
             - name: tls
               mountPath: /tls
               readOnly: true
@@ -86,7 +90,7 @@ spec:
             items:
               - key: {{ .Values.githubApp.privateKeyKey | quote }}
                 path: private-key.pem
-        {{- if not .Values.tailscale.enabled }}
+        {{- if eq $transport "tls" }}
         - name: tls
           secret:
             secretName: {{ .Values.tlsSecret }}

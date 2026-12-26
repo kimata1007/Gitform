@@ -164,11 +164,11 @@ CLIはローカルエージェントのループバックでのみHTTPを使う�
 | 配置 | コントローラーの設定 | エージェントの接続 |
 | --- | --- | --- |
 | 同一ホスト | `GITFORM_CONTROLLER_TRANSPORT=local`（既定）。ループバックIPでHTTPを待ち受ける | 既定は `http://127.0.0.1:8444` |
-| 別ホスト、Tailscale Serve | サーバーのループバックで `local` として動かし、Tailscale ServeのHTTPSから転送する | `GITFORM_CONTROLLER_URL` にTailscaleのHTTPS URLを設定 |
-| Kubernetes、Tailscale Ingress | Helmで `tailscale.enabled=true` とし、Tailnet向けのHTTPS Ingressを作る。コントローラーは `proxy` でHTTPを待ち受ける | `GITFORM_CONTROLLER_URL` にIngressのHTTPS URLを設定 |
+| 別ホスト、同一サーバー上のHTTPSプロキシ | サーバーのループバックで `local` として動かし、HTTPSプロキシから転送する | `GITFORM_CONTROLLER_URL` にプロキシのHTTPS URLを設定 |
+| 別ホスト、外部のHTTPSプロキシ | `GITFORM_CONTROLLER_TRANSPORT=proxy` でHTTPを待ち受ける。Helmでは `transport=proxy` を指定する | `GITFORM_CONTROLLER_URL` にプロキシのHTTPS URLを設定 |
 | コントローラーに直接HTTPSで接続 | `GITFORM_CONTROLLER_TRANSPORT=tls` とし、`GITFORM_CONTROLLER_TLS_CERT_FILE` と `GITFORM_CONTROLLER_TLS_KEY_FILE` を設定 | `GITFORM_CONTROLLER_URL` にHTTPS URLを設定。独自CAの場合は `GITFORM_CONTROLLER_CLIENT_TLS_CA_FILE` も設定 |
 
-Tailscaleを使う構成ではHTTPSの証明書をTailscale側で用意する。HTTPSの暗号化はプロキシまでで、プロキシはAuthorizationヘッダーを転送する。ホスト上のServeはループバックに転送する。KubernetesではNetworkPolicyを適用できるCNIを使い、HelmのNetworkPolicyでバックエンドへの通信をTailscale Operatorの名前空間に制限する。`proxy` を個別に設定する場合も、バックエンドへ到達できる範囲を信頼するプロキシに限定する。
+HTTPSプロキシを使う構成では、プロキシが証明書を管理し、Authorizationヘッダーをコントローラーへ転送する。HTTPSの暗号化はプロキシまでとなるため、バックエンドに到達できる範囲は信頼するプロキシに限定する。プロキシ、公開先、アクセス制御は配置側で設定する。Kubernetesでは、配置側のIngressやGatewayからChartが提供するServiceへ転送し、NetworkPolicyなどでバックエンドへの通信を制限する。
 
 CLIの既定接続先は `http://127.0.0.1:8443`。ローカルエージェントの待受先は `GITFORM_HOST` と `GITFORM_PORT`、コントローラーの待受先は `GITFORM_CONTROLLER_HOST` と `GITFORM_CONTROLLER_PORT` で変更する。SQLiteパスはそれぞれ `GITFORM_DB_PATH` と `GITFORM_CONTROLLER_DB_PATH` で指定する。
 

@@ -178,7 +178,7 @@ flowchart TB
         L --- LD[("SQLite")]
     end
     subgraph R["サーバー"]
-        P["Tailscale Serve または Ingress"]
+        P["配置側のHTTPSプロキシ"]
         P -->|"制限された経路でHTTP・トークンを転送"| C["コントローラー"]
         C --- CD[("SQLite")]
         C --- O[("Gitオブジェクト")]

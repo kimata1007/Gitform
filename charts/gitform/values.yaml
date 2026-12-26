@@ -2,6 +2,9 @@ image: ghcr.io/kimata1007/gitform
 tag: ""
 host: "0.0.0.0"
 port: 8443
+# Use proxy only when the deployment supplies a trusted HTTPS gateway
+# and restricts access to the controller backend.
+transport: tls
 tlsSecret: gitform-tls
 controllerAuthSecret: gitform-controller-auth
 dataClaim: gitform-data
@@ -12,8 +15,3 @@ githubApp:
   appIDKey: app-id
   installationIDKey: installation-id
   privateKeyKey: private-key.pem
-
-tailscale:
-  enabled: false
-  hostname: gitform
-  operatorNamespace: tailscale

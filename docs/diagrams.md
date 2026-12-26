@@ -121,7 +121,7 @@ System_Ext(github, "GitHub")
 ContainerDb(db, "操作記録", "SQLite")
 ContainerDb(objects, "Gitオブジェクト", "Git")
 Container_Boundary(controller, "Controller") {
-    Component(credential, "Agent Authentication", "Go", "APIキーの期限と許可リポジトリを検証")
+    Component(credential, "Agent Authentication", "Go", "APIキーと有効期限を検証")
     Component(api, "HTTPS API", "Go", "宣言・オブジェクト受付")
     Component(reconciler, "Reconciler", "Go", "状態照合")
     Component(apply, "Apply Engine", "Go", "プッシュ・PR操作・復旧")
@@ -133,7 +133,7 @@ Container_Boundary(controller, "Controller") {
     Component(events, "Event Publisher", "Go", "状態・イベント提供")
 }
 Rel(agent, api, "APIキー、宣言・オブジェクト・状態取得")
-Rel(adminCLI, policy, "発行したAPIキーのハッシュ・期限・権限を登録")
+Rel(adminCLI, policy, "発行したAPIキーのハッシュと期限を登録")
 Rel(api, credential, "APIキーの検証")
 Rel(credential, policy, "認証ポリシーの読み取り")
 Rel(api, ga, "オブジェクト受信")

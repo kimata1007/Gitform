@@ -6,16 +6,13 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 )
 
-func TestIssueRegistersScopedAPIKey(t *testing.T) {
-	dir := t.TempDir()
-	policy := PolicyFile(filepath.Join(dir, "agents.json"))
-	var keys []string
-	for _, repo := range []string{"Example/First", "example/second"} {
-		output := filepath.Join(dir, filepath.Base(repo)+".token")
-		expires, err := policy.Issue(output, []string{repo}, time.Hour)
+func TestIssueRegistersOneAPIKeyPerAgent(t *testing.T) {
+	policy := PolicyFile(filepath.Join(t.TempDir(), "controller", "agents.json"))
+	keys := make(map[string]struct{})
+	for range 2 {
+		output, expires, err := policy.Issue()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -31,73 +28,77 @@ func TestIssueRegistersScopedAPIKey(t *testing.T) {
 			t.Fatal(err)
 		}
 		token := strings.TrimSpace(string(data))
-		keys = append(keys, token)
+		if _, exists := keys[token]; exists {
+			t.Fatal("issued the same token twice")
+		}
+		keys[token] = struct{}{}
 		record, err := policy.Authenticate(token)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !record.ExpiresAt.Equal(expires) || !record.Allows("https://github.com/"+repo) || record.Allows("https://github.com/example/unlisted") {
-			t.Fatal("issued token has incorrect scope or expiration")
+		if !record.ExpiresAt.Equal(expires) || record.Repositories != nil {
+			t.Fatal("issued token has incorrect expiration or unexpected repository restrictions")
 		}
-	}
-	if keys[0] == keys[1] {
-		t.Fatal("issued the same token twice")
-	}
-	for _, token := range keys {
-		if _, err := policy.Authenticate(token); err != nil {
-			t.Fatal(err)
+		for _, remote := range []string{"https://github.com/example/first", "https://github.com/example/second"} {
+			if !record.Allows(remote) {
+				t.Errorf("agent token rejected a valid repository: %s", remote)
+			}
 		}
 	}
 	data, err := os.ReadFile(string(policy))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, token := range keys {
+	for token := range keys {
+		if _, err := policy.Authenticate(token); err != nil {
+			t.Fatal(err)
+		}
 		if bytes.Contains(data, []byte(token)) {
 			t.Fatal("controller policy contains a plaintext token")
 		}
 	}
 }
 
-func TestIssuePreservesFilesOnFailure(t *testing.T) {
+func TestIssuePreservesExistingScopedKey(t *testing.T) {
+	policy := PolicyFile(filepath.Join(t.TempDir(), "agents.json"))
+	token := strings.Repeat("a", 64)
+	data := []byte(`[{"sha256":"` + digestToken(token) + `","expires_at":"2099-01-01T00:00:00Z","repositories":["owner/one"]}]`)
+	if err := os.WriteFile(string(policy), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := policy.Issue(); err != nil {
+		t.Fatal(err)
+	}
+	record, err := policy.Authenticate(token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !record.Allows("https://github.com/owner/one") || record.Allows("https://github.com/owner/two") {
+		t.Fatal("existing repository restrictions changed")
+	}
+}
+
+func TestIssuePreservesMalformedPolicy(t *testing.T) {
 	dir := t.TempDir()
-	policyPath := filepath.Join(dir, "agents.json")
-	output := filepath.Join(dir, "agent.token")
-	policy := PolicyFile(policyPath)
-	if err := os.WriteFile(policyPath, []byte("[]"), 0o600); err != nil {
+	policy := PolicyFile(filepath.Join(dir, "agents.json"))
+	if err := os.WriteFile(string(policy), []byte("broken"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(output, []byte("existing"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := policy.Issue(output, []string{"owner/repo"}, time.Hour); err == nil {
-		t.Fatal("issuance overwrote an existing output")
-	}
-	for path, want := range map[string]string{policyPath: "[]", output: "existing"} {
-		data, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if string(data) != want {
-			t.Fatalf("changed %s after failed issuance", path)
-		}
-	}
-	if _, err := policy.Issue(output+".new", []string{"/local/path"}, time.Hour); err == nil {
-		t.Fatal("issuance accepted a local path")
-	}
-	if _, err := policy.Issue(output+".new", []string{"owner/repo"}, 0); err == nil {
-		t.Fatal("issuance accepted a zero TTL")
-	}
-	if _, err := policy.Issue(policyPath, []string{"owner/repo"}, time.Hour); err == nil {
-		t.Fatal("issuance accepted its own policy as the output")
-	}
-	if err := os.WriteFile(policyPath, []byte("broken"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := policy.Issue(output+".new", []string{"owner/repo"}, time.Hour); err == nil {
+	if _, _, err := policy.Issue(); err == nil {
 		t.Fatal("issuance accepted a malformed policy")
 	}
-	if _, err := os.Stat(output + ".new"); !os.IsNotExist(err) {
-		t.Fatalf("unexpected output after failure: %v", err)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("unexpected files after failure: %v", entries)
+	}
+	data, err := os.ReadFile(string(policy))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "broken" {
+		t.Fatal("issuance changed the malformed policy")
 	}
 }

@@ -20,7 +20,7 @@ type PolicyFile string
 type Record struct {
 	Digest       string    `json:"sha256"`
 	ExpiresAt    time.Time `json:"expires_at"`
-	Repositories []string  `json:"repositories"`
+	Repositories []string  `json:"repositories,omitempty"`
 }
 
 func (f PolicyFile) Load() ([]Record, error) {
@@ -35,7 +35,7 @@ func (f PolicyFile) Load() ([]Record, error) {
 	digests := make(map[string]struct{}, len(records))
 	for i := range records {
 		record := &records[i]
-		if !config.ValidControllerToken(record.Digest) || record.ExpiresAt.IsZero() || len(record.Repositories) == 0 {
+		if !config.ValidControllerToken(record.Digest) || record.ExpiresAt.IsZero() || (record.Repositories != nil && len(record.Repositories) == 0) {
 			return nil, errors.New("invalid controller token policy")
 		}
 		record.Digest = strings.ToLower(record.Digest)
@@ -88,5 +88,5 @@ func (f PolicyFile) Authenticate(token string) (Record, error) {
 
 func (t Record) Allows(remote string) bool {
 	owner, repo, _, err := githubremote.Parse(remote)
-	return err == nil && slices.Contains(t.Repositories, strings.ToLower(owner+"/"+repo))
+	return err == nil && (t.Repositories == nil || slices.Contains(t.Repositories, strings.ToLower(owner+"/"+repo)))
 }

@@ -7,6 +7,7 @@ import (
 
 	"github.com/kimata1007/gitform/internal/adapter/controllerauth"
 	"github.com/kimata1007/gitform/internal/cli"
+	"github.com/kimata1007/gitform/internal/config"
 )
 
 func main() {
@@ -16,6 +17,10 @@ func main() {
 	}
 }
 
-func issueControllerToken(options cli.ControllerTokenOptions) (time.Time, error) {
-	return controllerauth.PolicyFile(options.AuthFile).Issue(options.Output, options.Repositories, options.TTL)
+func issueControllerToken() (string, time.Time, error) {
+	path, err := config.ControllerAuthFile()
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	return controllerauth.PolicyFile(path).Issue()
 }

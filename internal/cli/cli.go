@@ -27,7 +27,7 @@ var (
 
 var serve func() error
 
-func Run(args []string, startServer func() error, startController func() error, issueToken func(ControllerTokenOptions) (time.Time, error)) error {
+func Run(args []string, startServer func() error, startController func() error, issueToken func() (string, time.Time, error)) error {
 	serve = startServer
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()

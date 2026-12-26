@@ -171,7 +171,11 @@ func ServeController(ctx context.Context, lockPath string, handler Handler) erro
 	default:
 		return errors.New("controller transport must be local, proxy, or tls")
 	}
-	tokens := controllerauth.PolicyFile(os.Getenv("GITFORM_CONTROLLER_AUTH_FILE"))
+	authFile, err := config.ControllerAuthFile()
+	if err != nil {
+		return err
+	}
+	tokens := controllerauth.PolicyFile(authFile)
 	if _, err := tokens.Load(); err != nil {
 		return err
 	}

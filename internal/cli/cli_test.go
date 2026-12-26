@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -129,5 +132,63 @@ func TestEventsDrainsShortPagesWithoutFollow(t *testing.T) {
 	output, err := executeCommand(t.Context(), "events")
 	if err != nil || output.String() != "{\"id\":4}\n{\"id\":9}\n" || len(cursors) != 2 {
 		t.Fatalf("events output=%q cursors=%v err=%v", output, cursors, err)
+	}
+}
+
+func TestRegisterMultipleRepositories(t *testing.T) {
+	previous := sendRequest
+	t.Cleanup(func() { sendRequest = previous })
+	t.Chdir(t.TempDir())
+
+	for _, tc := range []struct {
+		name  string
+		paths []string
+		want  []string
+	}{
+		{name: "current repository", want: []string{"."}},
+		{name: "continue after failure", paths: []string{"repo a", "missing", "repo-b"}, want: []string{"repo a", "missing", "repo-b"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			failure := errors.New("repository missing")
+			var requested []string
+			var wantPaths []string
+			var wantOutput strings.Builder
+			for _, path := range tc.want {
+				absolutePath, err := filepath.Abs(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				wantPaths = append(wantPaths, absolutePath)
+				if path != "missing" {
+					wantOutput.WriteString("registered " + absolutePath + "\n")
+				}
+			}
+			sendRequest = func(_ context.Context, req api.Request) (api.Response, error) {
+				switch req.Action {
+				case "ping":
+					return api.Response{OK: true}, nil
+				case "register":
+					requested = append(requested, req.Path)
+					if filepath.Base(req.Path) == "missing" {
+						return api.Response{}, failure
+					}
+					return api.Response{OK: true, Message: "registered " + req.Path}, nil
+				default:
+					t.Fatalf("unexpected request: %+v", req)
+					return api.Response{}, nil
+				}
+			}
+			output, err := executeCommand(context.Background(), append([]string{"register"}, tc.paths...)...)
+			if slices.Contains(tc.paths, "missing") {
+				if !errors.Is(err, failure) || !strings.Contains(err.Error(), "register \"missing\"") {
+					t.Fatalf("register error = %v", err)
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(requested, wantPaths) || output.String() != wantOutput.String() {
+				t.Fatalf("requested = %v, output = %q; want %v, %q", requested, output, wantPaths, wantOutput.String())
+			}
+		})
 	}
 }

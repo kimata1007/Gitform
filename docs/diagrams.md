@@ -115,7 +115,7 @@ Rel(store, db, "永続化")
 C4Component
 title Level 3: Controller
 Container(agent, "Local Agent", "Go")
-Container(adminCLI, "管理者の発行コマンド", "Gitform CLI")
+Container(adminCLI, "ローカル環境の発行コマンド", "Gitform CLI")
 ContainerDb(policy, "コントローラー認証ポリシー", "JSON")
 System_Ext(github, "GitHub")
 ContainerDb(db, "操作記録", "SQLite")
@@ -133,7 +133,7 @@ Container_Boundary(controller, "Controller") {
     Component(events, "Event Publisher", "Go", "状態・イベント提供")
 }
 Rel(agent, api, "APIキー、宣言・オブジェクト・状態取得")
-Rel(adminCLI, policy, "発行したAPIキーのハッシュと期限を登録")
+Rel(adminCLI, policy, "照合用ハッシュと期限を生成して渡す")
 Rel(api, credential, "APIキーの検証")
 Rel(credential, policy, "認証ポリシーの読み取り")
 Rel(api, ga, "オブジェクト受信")
@@ -163,7 +163,7 @@ Rel(gha, github, "API操作")
 
 ```mermaid
 flowchart TB
-    subgraph H["開発マシン（Linux）"]
+    subgraph H["ローカル環境（Linux）"]
         W["作業ツリー・YAML"] --> L["ローカルエージェント"]
         CLI --> L
         L --- LD[("SQLite")]
@@ -178,7 +178,7 @@ flowchart TB
 
 ```mermaid
 flowchart TB
-    subgraph H["開発マシン（Linux）"]
+    subgraph H["ローカル環境（Linux）"]
         W["作業ツリー・YAML"] --> L["ローカルエージェント"]
         CLI -->|"ループバックHTTP・ローカルトークン"| L
         L --- LD[("SQLite")]

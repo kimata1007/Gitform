@@ -11,8 +11,9 @@ import (
 func TestIssueRegistersOneAPIKeyPerAgent(t *testing.T) {
 	policy := PolicyFile(filepath.Join(t.TempDir(), "controller", "agents.json"))
 	keys := make(map[string]struct{})
-	for range 2 {
-		output, expires, err := policy.Issue()
+	for _, name := range []string{"first.token", "second.token"} {
+		output := filepath.Join(filepath.Dir(string(policy)), name)
+		expires, err := policy.Issue(output)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -66,7 +67,7 @@ func TestIssuePreservesExistingScopedKey(t *testing.T) {
 	if err := os.WriteFile(string(policy), data, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := policy.Issue(); err != nil {
+	if _, err := policy.Issue(filepath.Join(filepath.Dir(string(policy)), "agent.token")); err != nil {
 		t.Fatal(err)
 	}
 	record, err := policy.Authenticate(token)
@@ -84,7 +85,7 @@ func TestIssuePreservesMalformedPolicy(t *testing.T) {
 	if err := os.WriteFile(string(policy), []byte("broken"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := policy.Issue(); err == nil {
+	if _, err := policy.Issue(filepath.Join(filepath.Dir(string(policy)), "agent.token")); err == nil {
 		t.Fatal("issuance accepted a malformed policy")
 	}
 	entries, err := os.ReadDir(dir)
@@ -100,5 +101,32 @@ func TestIssuePreservesMalformedPolicy(t *testing.T) {
 	}
 	if string(data) != "broken" {
 		t.Fatal("issuance changed the malformed policy")
+	}
+}
+
+func TestIssueDoesNotOverwriteLocalToken(t *testing.T) {
+	dir := t.TempDir()
+	policy := PolicyFile(filepath.Join(dir, "agents.json"))
+	output := filepath.Join(dir, "controller.token")
+	if _, err := policy.Issue(output); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := policy.Issue(output); err == nil {
+		t.Fatal("issuance replaced an existing local token")
+	}
+	after, err := os.ReadFile(output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	records, err := policy.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) || len(records) != 1 {
+		t.Fatal("repeated issuance changed the existing credential")
 	}
 }

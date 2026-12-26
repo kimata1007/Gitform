@@ -15,60 +15,82 @@ import (
 
 const tokenLifetime = 30 * 24 * time.Hour
 
-func (f PolicyFile) Issue() (string, time.Time, error) {
-	policyPath, err := filepath.Abs(string(f))
-	if err != nil || f == "" {
-		return "", time.Time{}, errors.New("valid controller auth file path is required")
+func (f PolicyFile) Issue(output string) (time.Time, error) {
+	policyPath, err := preparePath(string(f))
+	if err != nil {
+		return time.Time{}, err
 	}
-	if err := os.MkdirAll(filepath.Dir(policyPath), 0o700); err != nil {
-		return "", time.Time{}, err
+	output, err = preparePath(output)
+	if err != nil {
+		return time.Time{}, err
+	}
+	if output == policyPath {
+		return time.Time{}, errors.New("agent token and controller policy paths must differ")
 	}
 
 	dir, err := os.Open(filepath.Dir(policyPath))
 	if err != nil {
-		return "", time.Time{}, err
+		return time.Time{}, err
 	}
 	defer func() { _ = dir.Close() }()
 	if err := unix.Flock(int(dir.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
-		return "", time.Time{}, fmt.Errorf("lock controller auth directory: %w", err)
+		return time.Time{}, fmt.Errorf("lock controller auth directory: %w", err)
 	}
 	records, err := loadForIssue(policyPath)
 	if err != nil {
-		return "", time.Time{}, err
+		return time.Time{}, err
 	}
 
 	var random [32]byte
 	if _, err := rand.Read(random[:]); err != nil {
-		return "", time.Time{}, err
+		return time.Time{}, err
 	}
 	token := hex.EncodeToString(random[:])
 	digest := digestToken(token)
-	output := filepath.Join(filepath.Dir(policyPath), "agent-"+digest[:16]+".token")
 	expires := time.Now().UTC().Add(tokenLifetime)
 	records = append(records, Record{Digest: digest, ExpiresAt: expires})
 	policy, err := json.MarshalIndent(records, "", "  ")
 	if err != nil {
-		return "", time.Time{}, err
+		return time.Time{}, err
 	}
 
 	policyTemp, err := stageFile(policyPath, append(policy, '\n'))
 	if err != nil {
-		return "", time.Time{}, err
+		return time.Time{}, err
 	}
 	defer func() { _ = os.Remove(policyTemp) }()
 	tokenTemp, err := stageFile(output, []byte(token+"\n"))
 	if err != nil {
-		return "", time.Time{}, err
+		return time.Time{}, err
 	}
 	defer func() { _ = os.Remove(tokenTemp) }()
 
 	if err := os.Link(tokenTemp, output); err != nil {
-		return "", time.Time{}, fmt.Errorf("create token output: %w", err)
+		return time.Time{}, fmt.Errorf("create token output: %w", err)
 	}
 	if err := os.Rename(policyTemp, policyPath); err != nil {
-		return "", time.Time{}, errors.Join(fmt.Errorf("replace controller auth file: %w", err), os.Remove(output))
+		return time.Time{}, errors.Join(fmt.Errorf("replace controller auth file: %w", err), os.Remove(output))
 	}
-	return output, expires, nil
+	return expires, nil
+}
+
+func preparePath(path string) (string, error) {
+	if path == "" {
+		return "", errors.New("credential path is required")
+	}
+	path, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	parent := filepath.Dir(path)
+	if err := os.MkdirAll(parent, 0o700); err != nil {
+		return "", err
+	}
+	parent, err = filepath.EvalSymlinks(parent)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(parent, filepath.Base(path)), nil
 }
 
 func loadForIssue(path string) ([]Record, error) {

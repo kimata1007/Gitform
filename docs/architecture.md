@@ -157,20 +157,26 @@ SQLiteのスキーマはバージョン管理する。エージェントは再�
 
 ## 通信と認証
 
-両接続でTLS 1.3以降と相互TLS認証を使う。クライアントはサーバー名と証明書を検証する。ローカルエージェントとコントローラーのクライアントCAを分ける。認証されたCLIはローカルエージェントを管理できる。認証されたローカルエージェントはGitHub Appのインストールが許可したリポジトリを操作できる。証明書はこれらの権限を付与する相手にだけ発行する。
+CLIはローカルエージェントのループバックでのみHTTPを使う。ローカルエージェントは起動時にユーザー設定ディレクトリへ権限0600の `agent.token` を作り、CLIはそのトークンで管理APIに認証する。同じOSユーザーで動くプロセスはこの資格情報にアクセスできる。開発機を共有する場合は、ローカルポートと資格情報にアクセスできるプロセスを信頼できるユーザーに限定する。
 
-| 設定 | CLI ↔ ローカルエージェント | ローカルエージェント ↔ コントローラー |
+ローカルエージェントはコントローラーにBearerトークンを提示する。コントローラーは有効期限と許可リポジトリを確認し、GitHub Appに許可された範囲内で操作する。エージェントは別ホストへ接続するときにHTTPSを要求し、サーバー名と証明書を検証する。
+
+| 配置 | コントローラーの設定 | エージェントの接続 |
 | --- | --- | --- |
-| サーバーの既定待受先 | `127.0.0.1:8443` | `127.0.0.1:8444` |
-| 待受先の変更 | `GITFORM_HOST`、`GITFORM_PORT` | `GITFORM_CONTROLLER_HOST`、`GITFORM_CONTROLLER_PORT` |
-| 接続URL | `GITFORM_API_URL` | `GITFORM_CONTROLLER_URL` |
-| サーバー証明書、鍵、クライアントCA | `GITFORM_TLS_CERT_FILE`、`GITFORM_TLS_KEY_FILE`、`GITFORM_TLS_CLIENT_CA_FILE` | `GITFORM_CONTROLLER_TLS_CERT_FILE`、`GITFORM_CONTROLLER_TLS_KEY_FILE`、`GITFORM_CONTROLLER_TLS_CLIENT_CA_FILE` |
-| クライアント証明書、鍵、サーバーCA | `GITFORM_CLIENT_TLS_CERT_FILE`、`GITFORM_CLIENT_TLS_KEY_FILE`、`GITFORM_CLIENT_TLS_CA_FILE` | `GITFORM_CONTROLLER_CLIENT_TLS_CERT_FILE`、`GITFORM_CONTROLLER_CLIENT_TLS_KEY_FILE`、`GITFORM_CONTROLLER_CLIENT_TLS_CA_FILE` |
-| SQLiteパス | `GITFORM_DB_PATH` | `GITFORM_CONTROLLER_DB_PATH` |
+| 同一ホスト | `GITFORM_CONTROLLER_TRANSPORT=local`（既定）。ループバックIPでHTTPを待ち受ける | 既定は `http://127.0.0.1:8444` |
+| 別ホスト、同一サーバー上のHTTPSプロキシ | サーバーのループバックで `local` として動かし、HTTPSプロキシから転送する | `GITFORM_CONTROLLER_URL` にプロキシのHTTPS URLを設定 |
+| 別ホスト、外部のHTTPSプロキシ | `GITFORM_CONTROLLER_TRANSPORT=proxy` でHTTPを待ち受ける。Helmでは `transport=proxy` を指定する | `GITFORM_CONTROLLER_URL` にプロキシのHTTPS URLを設定 |
+| コントローラーに直接HTTPSで接続 | `GITFORM_CONTROLLER_TRANSPORT=tls` とし、`GITFORM_CONTROLLER_TLS_CERT_FILE` と `GITFORM_CONTROLLER_TLS_KEY_FILE` を設定 | `GITFORM_CONTROLLER_URL` にHTTPS URLを設定。独自CAの場合は `GITFORM_CONTROLLER_CLIENT_TLS_CA_FILE` も設定 |
 
-コントローラーに `GITFORM_GITHUB_APP_ID`、`GITFORM_GITHUB_APP_INSTALLATION_ID`、`GITFORM_GITHUB_APP_PRIVATE_KEY_FILE` を設定し、`gitform controller serve` を実行する。開発環境ではCLI用とコントローラー接続用の証明書を設定してから `gitform agent start` を実行する。管理対象リポジトリ内で `gitform register`、`gitform validate`、`gitform status --json`、`gitform events --follow` を使う。
+HTTPSプロキシを使う構成では、プロキシが証明書を管理し、Authorizationヘッダーをコントローラーへ転送する。HTTPSの暗号化はプロキシまでとなるため、バックエンドに到達できる範囲は信頼するプロキシに限定する。プロキシ、公開先、アクセス制御は配置側で設定する。Kubernetesでは、配置側のIngressやGatewayからChartが提供するServiceへ転送し、NetworkPolicyなどでバックエンドへの通信を制限する。
+
+CLIの既定接続先は `http://127.0.0.1:8443`。ローカルエージェントの待受先は `GITFORM_HOST` と `GITFORM_PORT`、コントローラーの待受先は `GITFORM_CONTROLLER_HOST` と `GITFORM_CONTROLLER_PORT` で変更する。SQLiteパスはそれぞれ `GITFORM_DB_PATH` と `GITFORM_CONTROLLER_DB_PATH` で指定する。
+
+コントローラーに `GITFORM_GITHUB_APP_ID`、`GITFORM_GITHUB_APP_INSTALLATION_ID`、`GITFORM_GITHUB_APP_PRIVATE_KEY_FILE` を設定し、`gitform controller serve` を実行する。開発環境ではコントローラー接続用のトークンを設定してから `gitform agent start` を実行する。管理対象リポジトリ内で `gitform register`、`gitform validate`、`gitform status --json`、`gitform events --follow` を使う。
 
 `gitform register [repository-path ...]` で複数のリポジトリを一度に登録できる。相対パスはCLIの作業ディレクトリを基準に解決し、引数を省略すると現在のリポジトリを登録する。各リポジトリは個別に登録し、一部が失敗しても成功した登録は有効となる。CLIは成功した登録を表示し、失敗があれば対象パスとエラーを返す。
+
+エージェントごとに暗号学的乱数32バイトを16進表記したトークンを生成し、本人だけが読み取れる `GITFORM_CONTROLLER_TOKEN_FILE` として配布する。コントローラーの `GITFORM_CONTROLLER_AUTH_FILE` はJSON配列で、各要素にトークンの文字列に対する `sha256`、RFC 3339形式の `expires_at`、`owner/repo` 形式の `repositories` 配列を設定する。Helmでは既存のSecretの `agents.json` キーとして用意し、`controllerAuthSecret` で指定する。更新時は新しい記録を追加し、エージェントのファイルを差し替えてから古い記録を削除する。コントローラーは認証ファイルをリクエストごとに読み込む。失効時は記録を削除して反映し、受付済みの操作は個別に確認する。
 
 コントローラーの `POST /api/v1/base` はreadyのプッシュに対する転送基準SHAを返す。コントローラーの `POST /api/v1/check` はコミット前にPRの停止条件を照会する。`POST /api/v1/apply` は宣言と必要なGitオブジェクトを受け取り、プッシュとPRを照合する。`POST /api/v1/remote-view` は状態とイベントをページ単位で返す。CLIのイベント取得も同様に、応答に続きがある間は最後のイベントIDから読み進める。ページは件数とエンコード後の応答サイズで区切る。送信するリポジトリ識別情報はGitHub.comのリモートURLと確認済みのリポジトリIDである。ローカルの絶対パスを送信しない。
 
@@ -187,7 +193,7 @@ GitHub Appの秘密鍵はコントローラーで管理する。REST、GraphQL�
 | 状態管理 | SQLite |
 | Git操作 | Git CLI |
 | GitHub操作 | REST API、GraphQL |
-| 通信 | HTTPS、mTLS |
+| 通信 | ループバックHTTP、HTTPS、Bearerトークン |
 | 配布 | 単一バイナリ、Docker、Helm |
 | ログ | 構造化ログ |
 

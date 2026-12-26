@@ -48,12 +48,12 @@ Rel(user, cli, "登録・状態確認")
 Rel(ai, worktree, "編集")
 Rel(ai, plans, "宣言")
 Rel(ai, cli, "状態確認")
-Rel(cli, agent, "管理操作", "HTTPS / mTLS")
+Rel(cli, agent, "管理操作", "ループバックHTTP / トークン")
 Rel(agent, plans, "読み込み")
 Rel(agent, worktree, "ファイル取得")
 Rel(agent, git, "コミット・参照更新")
 Rel(agent, ldb, "操作記録")
-Rel(agent, controller, "宣言・Gitオブジェクト", "HTTPS / mTLS")
+Rel(agent, controller, "宣言・Gitオブジェクト", "同一ホストはHTTP、別ホストはHTTPS / トークン")
 Rel(controller, agent, "状態・イベント")
 Rel(controller, cdb, "操作記録")
 Rel(controller, objects, "オブジェクト保持")
@@ -174,16 +174,20 @@ flowchart TB
 flowchart TB
     subgraph H["開発マシン（Linux）"]
         W["作業ツリー・YAML"] --> L["ローカルエージェント"]
-        CLI --> L
+        CLI -->|"ループバックHTTP・ローカルトークン"| L
         L --- LD[("SQLite")]
     end
     subgraph R["サーバー"]
-        C["コントローラー"] --- CD[("SQLite")]
+        P["配置側のHTTPSプロキシ"]
+        P -->|"制限された経路でHTTP・トークンを転送"| C["コントローラー"]
+        C --- CD[("SQLite")]
         C --- O[("Gitオブジェクト")]
     end
-    L <-->|"HTTPS / mTLS"| C
-    C --> G["GitHub"]
+    L -->|"HTTPS・エージェント用トークン"| P
+    C -->|"HTTPS・GitHub App認証"| G["GitHub"]
 ```
+
+コントローラーが直接HTTPSを受け付ける配置では、エージェントはプロキシを介さずコントローラーへ接続する。
 
 どちらの配置でもコントローラーは作業ツリーを直接参照しない。共有ストレージや絶対パスの一致は不要である。
 

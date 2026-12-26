@@ -17,6 +17,7 @@ import (
 
 	"github.com/labstack/echo/v5"
 
+	"github.com/kimata1007/gitform/internal/adapter/controllerauth"
 	"github.com/kimata1007/gitform/internal/api"
 	"github.com/kimata1007/gitform/internal/config"
 )
@@ -40,21 +41,21 @@ func localAgentRouter(handler Handler, token string) http.Handler {
 	})
 }
 
-func controllerRouter(handler Handler, tokens tokenFile) *echo.Echo {
-	return actionRouter(handler, []string{"check", "base", "apply", "remote-view"}, tokens.authenticate)
+func controllerRouter(handler Handler, tokens controllerauth.PolicyFile) *echo.Echo {
+	return actionRouter(handler, []string{"check", "base", "apply", "remote-view"}, tokens.Authenticate)
 }
 
-func actionRouter(handler Handler, actions []string, authenticate func(*http.Request) (agentToken, error)) *echo.Echo {
+func actionRouter(handler Handler, actions []string, authenticate func(string) (controllerauth.Record, error)) *echo.Echo {
 	e := echo.New()
 	e.GET("/health", func(c *echo.Context) error {
 		return c.JSON(http.StatusOK, api.Response{OK: true})
 	})
 	for _, action := range actions {
 		e.POST("/api/v1/"+action, func(c *echo.Context) error {
-			var identity agentToken
+			var identity controllerauth.Record
 			if authenticate != nil {
 				var err error
-				identity, err = authenticate(c.Request())
+				identity, err = authenticate(config.BearerToken(c.Request().Header.Values("Authorization")))
 				if err != nil {
 					c.Response().Header().Set("WWW-Authenticate", "Bearer")
 					return c.JSON(http.StatusUnauthorized, api.Response{Message: "controller authentication failed"})
@@ -74,7 +75,7 @@ func actionRouter(handler Handler, actions []string, authenticate func(*http.Req
 			if err := decoder.Decode(new(any)); err != io.EOF {
 				return c.JSON(http.StatusBadRequest, api.Response{Message: "invalid request"})
 			}
-			if authenticate != nil && !identity.allows(req.Repository) {
+			if authenticate != nil && !identity.Allows(req.Repository) {
 				return c.JSON(http.StatusForbidden, api.Response{Message: "repository access denied"})
 			}
 			req.Action = action
@@ -170,8 +171,8 @@ func ServeController(ctx context.Context, lockPath string, handler Handler) erro
 	default:
 		return errors.New("controller transport must be local, proxy, or tls")
 	}
-	tokens := tokenFile(os.Getenv("GITFORM_CONTROLLER_AUTH_FILE"))
-	if _, err := tokens.load(); err != nil {
+	tokens := controllerauth.PolicyFile(os.Getenv("GITFORM_CONTROLLER_AUTH_FILE"))
+	if _, err := tokens.Load(); err != nil {
 		return err
 	}
 	return serve(ctx, lockPath, address, tlsConfig, controllerRouter(handler, tokens))

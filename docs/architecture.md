@@ -176,7 +176,20 @@ CLIの既定接続先は `http://127.0.0.1:8443`。ローカルエージェン�
 
 `gitform register [repository-path ...]` で複数のリポジトリを一度に登録できる。相対パスはCLIの作業ディレクトリを基準に解決し、引数を省略すると現在のリポジトリを登録する。各リポジトリは個別に登録し、一部が失敗しても成功した登録は有効となる。CLIは成功した登録を表示し、失敗があれば対象パスとエラーを返す。
 
-エージェントごとに暗号学的乱数32バイトを16進表記したトークンを生成し、本人だけが読み取れる `GITFORM_CONTROLLER_TOKEN_FILE` として配布する。コントローラーの `GITFORM_CONTROLLER_AUTH_FILE` はJSON配列で、各要素にトークンの文字列に対する `sha256`、RFC 3339形式の `expires_at`、`owner/repo` 形式の `repositories` 配列を設定する。Helmでは既存のSecretの `agents.json` キーとして用意し、`controllerAuthSecret` で指定する。更新時は新しい記録を追加し、エージェントのファイルを差し替えてから古い記録を削除する。コントローラーは認証ファイルをリクエストごとに読み込む。失効時は記録を削除して反映し、受付済みの操作は個別に確認する。
+エージェントごとのAPIキーは、コントローラーの管理者が `gitform controller token create` で発行する。管理コマンドはローカルのファイルを操作するため、発行用のHTTP APIは必要ない。通常はコントローラーと同じOSユーザーで実行する。Kubernetesでは管理端末に既存の `agents.json` を用意してから実行し、更新したファイルを認証用Secretに反映する。
+
+```sh
+gitform controller token create \
+  --auth-file /secure/agents.json \
+  --repository owner/repo \
+  --output /secure/developer-agent.token
+```
+
+`--repository` にはGitHubの `owner/repo` を指定し、複数のリポジトリを許可する場合は繰り返す。`--auth-file` の既定値は `GITFORM_CONTROLLER_AUTH_FILE` で、有効期間は既定で30日。`--ttl` には `168h` のように期間を指定できる。
+
+コマンドは暗号学的乱数32バイトを16進表記したキーを権限0600の新しいファイルに書き、照合用のSHA-256、有効期限、許可リポジトリを `agents.json` に追記する。既存のキー出力ファイルがある場合はエラーにし、既存の認証ポリシーは保持する。各操作でディレクトリをロックし、ポリシーファイルを原子的に差し替える。出力ファイルだけが残る形で発行が中断された場合、そのキーがポリシーに登録されていなければコントローラーは受理しない。
+
+発行後はキーのファイルだけを開発機に渡し、そのパスを `GITFORM_CONTROLLER_TOKEN_FILE` に指定する。認証ポリシーのJSON配列は各要素に `sha256`、RFC 3339形式の `expires_at`、`repositories` を持つ。Helmでは既存のSecretの `agents.json` キーとして用意し、`controllerAuthSecret` で指定する。更新時は新しいキーを発行し、開発機側のファイルを差し替えてから古いレコードを削除する。コントローラーは認証ファイルをリクエストごとに読み込む。失効時はレコードを削除して反映し、受付済みの操作は個別に確認する。
 
 コントローラーの `POST /api/v1/base` はreadyのプッシュに対する転送基準SHAを返す。コントローラーの `POST /api/v1/check` はコミット前にPRの停止条件を照会する。`POST /api/v1/apply` は宣言と必要なGitオブジェクトを受け取り、プッシュとPRを照合する。`POST /api/v1/remote-view` は状態とイベントをページ単位で返す。CLIのイベント取得も同様に、応答に続きがある間は最後のイベントIDから読み進める。ページは件数とエンコード後の応答サイズで区切る。送信するリポジトリ識別情報はGitHub.comのリモートURLと確認済みのリポジトリIDである。ローカルの絶対パスを送信しない。
 

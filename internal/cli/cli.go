@@ -27,16 +27,17 @@ var (
 
 var serve func() error
 
-func Run(args []string, startServer func() error, startController ...func() error) error {
+func Run(args []string, startServer func() error, startController func() error, issueToken func(ControllerTokenOptions) (time.Time, error)) error {
 	serve = startServer
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	root := newRoot()
-	if len(startController) != 0 {
+	if startController != nil {
 		controller := &cobra.Command{Use: "controller", Args: cobra.NoArgs}
 		controller.AddCommand(&cobra.Command{Use: "serve", Args: cobra.NoArgs, RunE: func(*cobra.Command, []string) error {
-			return startController[0]()
+			return startController()
 		}})
+		controller.AddCommand(controllerTokenCommand(issueToken))
 		root.AddCommand(controller)
 	}
 	root.SetArgs(args)

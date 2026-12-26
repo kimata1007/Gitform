@@ -115,10 +115,13 @@ Rel(store, db, "永続化")
 C4Component
 title Level 3: Controller
 Container(agent, "Local Agent", "Go")
+Container(adminCLI, "管理者の発行コマンド", "Gitform CLI")
+ContainerDb(policy, "コントローラー認証ポリシー", "JSON")
 System_Ext(github, "GitHub")
 ContainerDb(db, "操作記録", "SQLite")
 ContainerDb(objects, "Gitオブジェクト", "Git")
 Container_Boundary(controller, "Controller") {
+    Component(credential, "Agent Authentication", "Go", "APIキーの期限と許可リポジトリを検証")
     Component(api, "HTTPS API", "Go", "宣言・オブジェクト受付")
     Component(reconciler, "Reconciler", "Go", "状態照合")
     Component(apply, "Apply Engine", "Go", "プッシュ・PR操作・復旧")
@@ -129,7 +132,10 @@ Container_Boundary(controller, "Controller") {
     Component(store, "State Repository", "Go", "操作記録")
     Component(events, "Event Publisher", "Go", "状態・イベント提供")
 }
-Rel(agent, api, "宣言・オブジェクト・状態取得")
+Rel(agent, api, "APIキー、宣言・オブジェクト・状態取得")
+Rel(adminCLI, policy, "発行したAPIキーのハッシュ・期限・権限を登録")
+Rel(api, credential, "APIキーの検証")
+Rel(credential, policy, "認証ポリシーの読み取り")
 Rel(api, ga, "オブジェクト受信")
 Rel(api, reconciler, "宣言")
 Rel(api, events, "状態取得")

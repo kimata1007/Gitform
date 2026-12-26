@@ -1,5 +1,10 @@
 # Changelog
 
+## [v0.0.4](https://github.com/kimata1007/Gitform/compare/v0.0.3...v0.0.4) - 2026-12-26
+
+- Support registering multiple repositories at once by @kimata1007 in https://github.com/kimata1007/Gitform/pull/35
+- Configure Gitform transport and token authentication by @kimata1007 in https://github.com/kimata1007/Gitform/pull/37
+
 ## [v0.0.3](https://github.com/kimata1007/Gitform/compare/v0.0.2...v0.0.3) - 2026-12-23
 
 - docs: define Local Agent and Remote Controller architecture by @kimata1007 in https://github.com/kimata1007/Gitform/pull/20

@@ -35,6 +35,27 @@ func Paths() (string, string, error) {
 	return filepath.Join(dir, "agent.lock"), filepath.Join(dir, "agent.pid"), nil
 }
 
+// ControllerAuthFile returns the controller's policy path.
+func ControllerAuthFile() (string, error) {
+	return userConfigFile("GITFORM_CONTROLLER_AUTH_FILE", "controller", "agents.json")
+}
+
+// ControllerTokenFile returns the local agent's credential path.
+func ControllerTokenFile() (string, error) {
+	return userConfigFile("GITFORM_CONTROLLER_TOKEN_FILE", "controller.token")
+}
+
+func userConfigFile(environment string, elements ...string) (string, error) {
+	if path := os.Getenv(environment); path != "" {
+		return path, nil
+	}
+	base, err := os.UserConfigDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(append([]string{base, "gitform"}, elements...)...), nil
+}
+
 func IsLoopback(host string) bool {
 	ip, err := netip.ParseAddr(host)
 	return err == nil && ip.IsLoopback()

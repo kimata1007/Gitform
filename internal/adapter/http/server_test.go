@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kimata1007/gitform/internal/adapter/controllerauth"
 	"github.com/kimata1007/gitform/internal/api"
 )
 
@@ -54,7 +55,7 @@ func TestControllerOnlyAcceptsRemoteRoutes(t *testing.T) {
 	writePolicy(time.Now().Add(time.Hour))
 	e := controllerRouter(func(_ context.Context, req api.Request) api.Response {
 		return api.Response{OK: true, Message: req.Repository}
-	}, tokenFile(path))
+	}, controllerauth.PolicyFile(path))
 	for _, tc := range []struct {
 		action string
 		body   string

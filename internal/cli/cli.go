@@ -27,15 +27,15 @@ var (
 
 var serve func() error
 
-func Run(args []string, startServer func() error, startController ...func() error) error {
+func Run(args []string, startServer func() error, startController func() error, issueToken func() (AgentTokenFiles, error)) error {
 	serve = startServer
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	root := newRoot()
-	if len(startController) != 0 {
+	root := newRoot(issueToken)
+	if startController != nil {
 		controller := &cobra.Command{Use: "controller", Args: cobra.NoArgs}
 		controller.AddCommand(&cobra.Command{Use: "serve", Args: cobra.NoArgs, RunE: func(*cobra.Command, []string) error {
-			return startController[0]()
+			return startController()
 		}})
 		root.AddCommand(controller)
 	}
@@ -43,10 +43,14 @@ func Run(args []string, startServer func() error, startController ...func() erro
 	return root.ExecuteContext(ctx)
 }
 
-func newRoot() *cobra.Command {
+func newRoot(issueToken func() (AgentTokenFiles, error)) *cobra.Command {
 	root := &cobra.Command{Use: "gitform", Short: "Declared Git operations safely", SilenceUsage: true, SilenceErrors: true}
 	root.Version = Version
-	root.AddCommand(agentCommand(), registerCommand(), unregisterCommand(), validateCommand(), statusCommand(), eventsCommand(), logsCommand())
+	agent := agentCommand()
+	if issueToken != nil {
+		agent.AddCommand(agentTokenCommand(issueToken))
+	}
+	root.AddCommand(agent, registerCommand(), unregisterCommand(), validateCommand(), statusCommand(), eventsCommand(), logsCommand())
 	return root
 }
 

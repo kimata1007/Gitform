@@ -16,7 +16,7 @@ import (
 )
 
 func executeCommand(ctx context.Context, args ...string) (*bytes.Buffer, error) {
-	cmd := newRoot()
+	cmd := newRoot(nil)
 	output := &bytes.Buffer{}
 	cmd.SetOut(output)
 	cmd.SetErr(&bytes.Buffer{})

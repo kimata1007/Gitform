@@ -65,7 +65,11 @@ func sendController(ctx context.Context, req api.Request) (api.Response, error) 
 			return api.Response{}, err
 		}
 	}
-	raw, err := os.ReadFile(os.Getenv("GITFORM_CONTROLLER_TOKEN_FILE"))
+	tokenFile, err := config.ControllerTokenFile()
+	if err != nil {
+		return api.Response{}, err
+	}
+	raw, err := os.ReadFile(tokenFile)
 	if err != nil {
 		return api.Response{}, errors.New("cannot read controller token file")
 	}

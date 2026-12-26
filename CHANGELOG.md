@@ -1,5 +1,10 @@
 # Changelog
 
+## [v0.0.5](https://github.com/kimata1007/Gitform/compare/v0.0.4...v0.0.5) - 2026-12-26
+
+- Generate agent tokens locally by @kimata1007 in https://github.com/kimata1007/Gitform/pull/39
+- Document Gitform agent and controller startup by @kimata1007 in https://github.com/kimata1007/Gitform/pull/38
+
 ## [v0.0.4](https://github.com/kimata1007/Gitform/compare/v0.0.3...v0.0.4) - 2026-12-26
 
 - Support registering multiple repositories at once by @kimata1007 in https://github.com/kimata1007/Gitform/pull/35

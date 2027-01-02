@@ -306,7 +306,7 @@ sequenceDiagram
     participant L as ローカルエージェント
     participant C as コントローラー
     participant G as GitHub
-    loop 定期監視
+    loop 5分間隔の監視
         C->>G: PRの状態と識別情報を取得
         C->>C: 対象を照合し、PRの状態とイベントを同じSQLiteトランザクションで記録
         C->>G: CI・レビュー・参照の状態を取得
@@ -314,6 +314,7 @@ sequenceDiagram
         C->>C: 状態とイベントを記録
         C-->>L: 状態・イベントのページと続きの有無を返す
     end
+    Note over C,G: API利用枠が尽きた場合はリセット時刻まで要求を保留
     L->>C: コミット前に停止条件を確認
     alt PRが閉じられた・マージ済み・確認不能
         C-->>L: 停止または保留

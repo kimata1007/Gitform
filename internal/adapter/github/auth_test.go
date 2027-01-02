@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -222,5 +223,30 @@ func TestAppCancelsTokenHTTPRequest(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("token request did not stop")
+	}
+}
+
+func TestAppDefersRateLimitedRequestsAcrossClients(t *testing.T) {
+	var apiCalls atomic.Int32
+	app, err := newApp(roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path == "/app/installations/2/access_tokens" {
+			return mockResponse(r, http.StatusCreated, nil, map[string]any{"token": "synthetic-token", "expires_at": time.Now().Add(time.Hour)}), nil
+		}
+		apiCalls.Add(1)
+		header := http.Header{"X-Ratelimit-Remaining": {"0"}, "X-Ratelimit-Reset": {strconv.FormatInt(time.Now().Add(time.Hour).Unix(), 10)}}
+		return mockResponse(r, http.StatusForbidden, header, map[string]string{"message": "secret"}), nil
+	}), 1, 2, testKey(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = app.Client().RepositoryID(context.Background(), "https://github.com/acme/repo")
+	var statusErr apiStatusError
+	if !errors.As(err, &statusErr) || statusErr.status != http.StatusForbidden {
+		t.Fatalf("first request: %v", err)
+	}
+	_, err = app.Client().RepositoryID(context.Background(), "https://github.com/acme/other")
+	var limit rateLimitError
+	if !errors.As(err, &limit) || apiCalls.Load() != 1 || strings.Contains(err.Error(), "secret") {
+		t.Fatalf("deferred request: error=%v calls=%d", err, apiCalls.Load())
 	}
 }

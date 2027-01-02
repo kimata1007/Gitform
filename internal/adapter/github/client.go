@@ -219,53 +219,6 @@ func (c *Client) number(p domain.PullRequestRecord) (int, error) {
 	return 0, fmt.Errorf("pull request %s has no REST number", p.ID)
 }
 
-func (c *Client) ObservePullRequest(ctx context.Context, id domain.RepositoryID, current domain.PullRequestRecord) ([]domain.Event, error) {
-	k, err := c.key(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	number, err := c.number(current)
-	if err != nil {
-		return nil, err
-	}
-	events := make([]domain.Event, 0)
-	page := 1
-	for {
-		reviews, response, err := c.api.PullRequests.ListReviews(ctx, k.owner, k.name, number, &gh.ListOptions{PerPage: 100, Page: page})
-		if err != nil {
-			return nil, err
-		}
-		for _, review := range reviews {
-			payload, _ := json.Marshal(map[string]any{"author": review.GetUser().GetLogin(), "state": review.GetState(), "commit_id": review.GetCommitID(), "submitted_at": review.GetSubmittedAt()})
-			events = append(events, domain.Event{Time: review.GetSubmittedAt().Time, Repository: string(id), Branch: current.Head, Kind: domain.EventReview, PullRequestID: current.ID, PullRequestNumber: number, CommitSHA: domain.CommitSHA(review.GetCommitID()), Payload: string(payload)})
-		}
-		if response == nil || response.NextPage == 0 {
-			break
-		}
-		page = response.NextPage
-	}
-	page = 1
-	for {
-		checks, response, err := c.api.Checks.ListCheckRunsForRef(ctx, k.owner, k.name, string(current.HeadSHA), &gh.ListCheckRunsOptions{ListOptions: gh.ListOptions{PerPage: 100, Page: page}})
-		if err != nil {
-			return nil, err
-		}
-		for _, check := range checks.CheckRuns {
-			state := check.GetConclusion()
-			if state == "" {
-				state = check.GetStatus()
-			}
-			payload, _ := json.Marshal(map[string]any{"name": check.GetName(), "status": check.GetStatus(), "conclusion": check.GetConclusion(), "url": check.GetHTMLURL(), "check_run_id": check.GetID()})
-			events = append(events, domain.Event{Repository: string(id), Branch: current.Head, Kind: domain.EventCI, CommitSHA: current.HeadSHA, PullRequestID: current.ID, PullRequestNumber: number, CIState: state, Payload: string(payload)})
-		}
-		if response == nil || response.NextPage == 0 {
-			break
-		}
-		page = response.NextPage
-	}
-	return events, nil
-}
-
 func (c *Client) graphQL(ctx context.Context, query string, variables map[string]string) error {
 	body, err := json.Marshal(map[string]any{"query": query, "variables": variables})
 	if err != nil {

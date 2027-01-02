@@ -22,7 +22,7 @@ Rel(user, github, "レビュー・Close・Merge")
 Rel(github, ci, "既存のCI連携")
 ```
 
-GitformはCIを実行・管理しない。GitHub側から結果を取得する。
+GitformはCIやレビューの結果を取得しない。開発者はGitHubで確認する。
 
 
 ## C4 Level 2: Container View
@@ -125,7 +125,7 @@ Container_Boundary(controller, "Controller") {
     Component(api, "HTTPS API", "Go", "宣言・オブジェクト受付")
     Component(reconciler, "Reconciler", "Go", "状態照合")
     Component(apply, "Apply Engine", "Go", "プッシュ・PR操作・復旧")
-    Component(monitor, "Monitor", "Go", "CI・レビュー・PR監視")
+    Component(monitor, "Monitor", "Go", "PR監視")
     Component(ga, "Git Adapter", "Go", "Gitオブジェクト・プッシュ")
     Component(gha, "GitHub Adapter", "Go", "PR操作・状態取得")
     Component(auth, "GitHub App Authentication", "Go", "トークン管理")
@@ -309,7 +309,7 @@ sequenceDiagram
     loop 5分間隔の監視
         C->>G: PRの状態と識別情報を取得
         C->>C: 対象を照合し、PRの状態とイベントを同じSQLiteトランザクションで記録
-        C->>G: CI・レビュー・参照の状態を取得
+        C->>G: リモート参照の状態を取得
         G-->>C: 状態
         C->>C: 状態とイベントを記録
         C-->>L: 状態・イベントのページと続きの有無を返す

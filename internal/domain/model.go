@@ -212,27 +212,11 @@ type PushStatus struct {
 }
 
 type PullRequestStatus struct {
-	ID      PullRequestID  `json:"id,omitempty"`
-	Number  int            `json:"number,omitempty"`
-	State   string         `json:"state"`
-	Draft   bool           `json:"draft"`
-	HeadSHA CommitSHA      `json:"head_sha,omitempty"`
-	Checks  []CheckStatus  `json:"checks,omitempty"`
-	Reviews []ReviewStatus `json:"reviews,omitempty"`
-}
-
-type CheckStatus struct {
-	Name  string    `json:"name"`
-	State string    `json:"state"`
-	SHA   CommitSHA `json:"sha"`
-	URL   string    `json:"url,omitempty"`
-}
-
-type ReviewStatus struct {
-	Author      string    `json:"author"`
-	State       string    `json:"state"`
-	SHA         CommitSHA `json:"sha"`
-	SubmittedAt time.Time `json:"submitted_at"`
+	ID      PullRequestID `json:"id,omitempty"`
+	Number  int           `json:"number,omitempty"`
+	State   string        `json:"state"`
+	Draft   bool          `json:"draft"`
+	HeadSHA CommitSHA     `json:"head_sha,omitempty"`
 }
 
 var idRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)

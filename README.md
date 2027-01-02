@@ -40,7 +40,7 @@ gitform agent token create
 
 ## 2. サーバーでコントローラーを起動する
 
-GitHub Appを作成し、管理対象だけにインストールします。プッシュには **Contents の読み書き**、PR 操作には **Pull requests の読み書き**、チェックの監視には **Checks の読み取り**が必要です。App ID、Installation ID、GitHubで生成した秘密鍵をコントローラー側に用意します。
+GitHub Appを作成し、管理対象だけにインストールします。プッシュには **Contents の読み書き**、PR 操作には **Pull requests の読み書き**が必要です。App ID、Installation ID、GitHubで生成した秘密鍵をコントローラー側に用意します。
 
 ```sh
 export GITFORM_GITHUB_APP_ID=123456

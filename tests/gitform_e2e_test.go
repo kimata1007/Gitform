@@ -160,10 +160,6 @@ func (g *e2eGitHub) ReopenPullRequest(_ context.Context, _ domain.RepositoryID, 
 	return nil
 }
 
-func (*e2eGitHub) ObservePullRequest(context.Context, domain.RepositoryID, domain.PullRequestRecord) ([]domain.Event, error) {
-	return nil, nil
-}
-
 func TestCommitPushAndPRReconcileIsIdempotent(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()

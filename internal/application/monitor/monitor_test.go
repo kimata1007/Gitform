@@ -13,25 +13,25 @@ import (
 
 type observedGitHub struct {
 	application.GitHub
-	record     domain.PullRequestRecord
-	observeErr error
+	record domain.PullRequestRecord
+	getErr error
 }
 
 func (g observedGitHub) GetPullRequest(context.Context, domain.RepositoryID, domain.PullRequestID, int) (domain.PullRequestRecord, error) {
-	return g.record, nil
-}
-
-func (g observedGitHub) ObservePullRequest(context.Context, domain.RepositoryID, domain.PullRequestRecord) ([]domain.Event, error) {
-	return nil, g.observeErr
+	return g.record, g.getErr
 }
 
 type observedStore struct {
 	application.StateStore
 	record domain.PullRequestRecord
 	events []domain.Event
+	err    error
 }
 
 func (s *observedStore) RecordPullRequestObservation(_ context.Context, _ domain.PullRequestRecord, record domain.PullRequestRecord, event domain.Event) error {
+	if s.err != nil {
+		return s.err
+	}
 	s.record = record
 	s.events = append(s.events, event)
 	return nil
@@ -56,18 +56,43 @@ func TestObserveRejectsRetargetedPullRequest(t *testing.T) {
 	}
 }
 
-func TestObservePersistsClosureBeforeRequestingCI(t *testing.T) {
+func TestObservePersistsClosure(t *testing.T) {
 	current := domain.PullRequestRecord{ID: "PR_1", Number: 1, RepositoryID: "42", HeadRepositoryID: "42", Head: "feature", Base: "main", State: "open"}
 	observed := current
 	observed.State = "closed"
-	outage := errors.New("CI is unavailable")
 	store := &observedStore{record: current}
-	service := Service{GitHub: observedGitHub{record: observed, observeErr: outage}, Store: store}
-	if _, err := service.Observe(t.Context(), "42", "42", "feature", current); !errors.Is(err, outage) {
-		t.Fatalf("expected observable CI failure: %v", err)
+	service := Service{GitHub: observedGitHub{record: observed}, Store: store}
+	got, err := service.Observe(t.Context(), "42", "42", "feature", current)
+	if err != nil || got != observed {
+		t.Fatalf("closure observation: got=%+v err=%v", got, err)
 	}
 	if store.record != observed || len(store.events) != 1 || store.events[0].Kind != domain.EventPullRequest {
-		t.Fatalf("closure was lost on CI outage: record=%+v events=%+v", store.record, store.events)
+		t.Fatalf("closure was not recorded: record=%+v events=%+v", store.record, store.events)
+	}
+}
+
+func TestObservePropagatesSafetyFailures(t *testing.T) {
+	current := domain.PullRequestRecord{ID: "PR_1", Number: 1, RepositoryID: "42", HeadRepositoryID: "42", Head: "feature", Base: "main", State: "open"}
+	observed := current
+	observed.State = "merged"
+	failure := errors.New("unavailable")
+	for _, tc := range []struct {
+		name   string
+		github observedGitHub
+		store  *observedStore
+	}{
+		{name: "github", github: observedGitHub{getErr: failure}, store: &observedStore{record: current}},
+		{name: "storage", github: observedGitHub{record: observed}, store: &observedStore{record: current, err: failure}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			service := Service{GitHub: tc.github, Store: tc.store}
+			if _, err := service.Observe(t.Context(), "42", "42", "feature", current); !errors.Is(err, failure) {
+				t.Fatalf("safety check must fail: %v", err)
+			}
+			if tc.store.record != current || len(tc.store.events) != 0 {
+				t.Fatalf("failure changed stored state: %+v", tc.store)
+			}
+		})
 	}
 }
 

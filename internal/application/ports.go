@@ -54,7 +54,6 @@ type GitHub interface {
 	SetDraft(context.Context, domain.RepositoryID, domain.PullRequestRecord, bool) error
 	ClosePullRequest(context.Context, domain.RepositoryID, domain.PullRequestRecord) error
 	ReopenPullRequest(context.Context, domain.RepositoryID, domain.PullRequestRecord) error
-	ObservePullRequest(context.Context, domain.RepositoryID, domain.PullRequestRecord) ([]domain.Event, error)
 }
 
 type StateStore interface {

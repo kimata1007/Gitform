@@ -32,18 +32,5 @@ func (s *Service) Observe(ctx context.Context, repoPath string, repoID domain.Re
 			return domain.PullRequestRecord{}, err
 		}
 	}
-	events, err := s.GitHub.ObservePullRequest(ctx, repoID, observed)
-	if err != nil {
-		return domain.PullRequestRecord{}, fmt.Errorf("observe CI and reviews for pull request %s: %w", current.ID, err)
-	}
-	for _, event := range events {
-		event.Repository = repoPath
-		if event.Branch == "" {
-			event.Branch = branch
-		}
-		if err = s.Store.AppendEvent(ctx, event); err != nil {
-			return domain.PullRequestRecord{}, err
-		}
-	}
 	return observed, nil
 }

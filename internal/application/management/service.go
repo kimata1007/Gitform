@@ -254,34 +254,6 @@ func (d *Service) Status(ctx context.Context, path string) Response {
 			ps.PullRequest = &domain.PullRequestStatus{ID: pr.ID, Number: pr.Number, State: pr.State, Draft: pr.IsDraft, HeadSHA: pr.HeadSHA}
 		}
 	}
-	allEvents, e := d.store.Events(ctx, repo.RootPath(), 0)
-	if e != nil {
-		return fail(e)
-	}
-	for _, event := range allEvents {
-		idx, ok := byBranch[event.Branch]
-		if !ok || s.Plans[idx].PullRequest == nil {
-			continue
-		}
-		var fields map[string]any
-		if json.Unmarshal([]byte(event.Payload), &fields) != nil {
-			continue
-		}
-		switch event.Kind {
-		case domain.EventCI:
-			name, _ := fields["name"].(string)
-			state, _ := fields["conclusion"].(string)
-			if state == "" {
-				state, _ = fields["status"].(string)
-			}
-			url, _ := fields["url"].(string)
-			s.Plans[idx].PullRequest.Checks = append(s.Plans[idx].PullRequest.Checks, domain.CheckStatus{Name: name, State: state, SHA: event.CommitSHA, URL: url})
-		case domain.EventReview:
-			author, _ := fields["author"].(string)
-			state, _ := fields["state"].(string)
-			s.Plans[idx].PullRequest.Reviews = append(s.Plans[idx].PullRequest.Reviews, domain.ReviewStatus{Author: author, State: state, SHA: event.CommitSHA, SubmittedAt: event.Time})
-		}
-	}
 	b, e := json.Marshal(s)
 	if e != nil {
 		return fail(e)

@@ -1,5 +1,9 @@
 # Changelog
 
+## [v0.0.8](https://github.com/kimata1007/Gitform/compare/v0.0.7...v0.0.8) - 2027-01-02
+
+- Stop monitoring GitHub reviews and CI by @gitform-app[bot] in https://github.com/kimata1007/Gitform/pull/46
+
 ## [v0.0.7](https://github.com/kimata1007/Gitform/compare/v0.0.6...v0.0.7) - 2027-01-02
 
 - Document reviewable commit and PR scope by @gitform-app[bot] in https://github.com/kimata1007/Gitform/pull/43

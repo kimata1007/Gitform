@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"strconv"
+	"sync"
 	"time"
 
 	"github.com/bradleyfalzon/ghinstallation/v2"
@@ -29,7 +31,8 @@ func newApp(base http.RoundTripper, appID, installationID int64, key []byte) (*A
 	if appID <= 0 || installationID <= 0 {
 		return nil, errors.New("GitHub App and installation IDs must be positive")
 	}
-	installation, err := ghinstallation.New(apiTransport{base}, appID, installationID, key)
+	limit := &rateLimitTransport{base: base}
+	installation, err := ghinstallation.New(apiTransport{limit}, appID, installationID, key)
 	if err != nil {
 		return nil, errors.New("invalid GitHub App RSA private key")
 	}
@@ -63,6 +66,46 @@ func (a *App) Token(ctx context.Context) (string, error) {
 		return "", errors.New("GitHub App returned an empty installation token")
 	}
 	return token, nil
+}
+
+// rateLimitTransport defers API requests across repositories without holding a
+// caller or repository lock until the reset time. The next reconciliation retries.
+type rateLimitTransport struct {
+	base  http.RoundTripper
+	mu    sync.Mutex
+	reset time.Time
+}
+
+func (t *rateLimitTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	t.mu.Lock()
+	reset := t.reset
+	t.mu.Unlock()
+	if time.Now().Before(reset) {
+		closeRequest(req)
+		return nil, rateLimitError{reset: reset}
+	}
+	resp, err := t.base.RoundTrip(req)
+	if err != nil {
+		return nil, err
+	}
+	if resp.Header.Get("X-RateLimit-Remaining") == "0" {
+		seconds, parseErr := strconv.ParseInt(resp.Header.Get("X-RateLimit-Reset"), 10, 64)
+		if parseErr == nil {
+			until := time.Unix(seconds, 0)
+			t.mu.Lock()
+			if until.After(t.reset) {
+				t.reset = until
+			}
+			t.mu.Unlock()
+		}
+	}
+	return resp, nil
+}
+
+type rateLimitError struct{ reset time.Time }
+
+func (e rateLimitError) Error() string {
+	return fmt.Sprintf("GitHub API rate limit exhausted until %s", e.reset.UTC().Format(time.RFC3339))
 }
 
 // apiTransport checks the destination both before token lookup and before
@@ -115,6 +158,10 @@ func (e apiStatusError) Error() string {
 }
 
 func safeTransportError(err error) error {
+	var limit rateLimitError
+	if errors.As(err, &limit) {
+		return limit
+	}
 	var status apiStatusError
 	if errors.As(err, &status) {
 		return status

@@ -1,5 +1,10 @@
 # Changelog
 
+## [v0.0.7](https://github.com/kimata1007/Gitform/compare/v0.0.6...v0.0.7) - 2027-01-02
+
+- Document reviewable commit and PR scope by @gitform-app[bot] in https://github.com/kimata1007/Gitform/pull/43
+- Reduce GitHub API monitoring load by @gitform-app[bot] in https://github.com/kimata1007/Gitform/pull/45
+
 ## [v0.0.6](https://github.com/kimata1007/Gitform/compare/v0.0.5...v0.0.6) - 2026-12-26
 
 - Document the Gitform agent workflow by @kimata1007 in https://github.com/kimata1007/Gitform/pull/41
